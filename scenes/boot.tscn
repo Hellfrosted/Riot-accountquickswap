@@ -5,11 +5,11 @@
 [ext_resource type="Script" uid="uid://cjmmhbp1b5312" path="res://addons/StyleboxFancy/StyleBorder.gd" id="3_ytog3"]
 [ext_resource type="Script" uid="uid://bkl6g25jwb47h" path="res://addons/StyleboxFancy/StyleBoxFancy.gd" id="4_3ofir"]
 [ext_resource type="FontFile" uid="uid://dfei6q4y1tko7" path="res://assets/fonts/Spiegel-Regular.otf" id="4_fbohu"]
-[ext_resource type="Texture2D" uid="uid://570qml8jg6bm" path="res://assets/icons/icon2.png" id="5_u8wmu"]
+[ext_resource type="Texture2D" uid="uid://vfekiwo0xk33" path="res://assets/icons/icon2.png" id="5_u8wmu"]
 [ext_resource type="Script" uid="uid://dxcm2e2j4ubiw" path="res://src/ui/upper_side.gd" id="6_0pljo"]
 [ext_resource type="Script" uid="uid://t8yek8vtavjl" path="res://src/ui/lang.gd" id="6_u8wmu"]
 [ext_resource type="Script" uid="uid://bmhqxoxdti76p" path="res://src/ui/window_buttons.gd" id="7_u8wmu"]
-[ext_resource type="Texture2D" uid="uid://drrnkkjhq0hud" path="res://assets/icons/ui/icon_github.png" id="8_r4jsg"]
+[ext_resource type="Texture2D" uid="uid://cfi0nigincs8f" path="res://assets/icons/ui/icon_github.png" id="8_r4jsg"]
 [ext_resource type="Texture2D" uid="uid://dseqg338dmthe" path="res://assets/icons/hextech/hextech-lines-bg.png" id="9_hexbg"]
 [ext_resource type="Texture2D" uid="uid://hcthreovvsjp" path="res://assets/icons/hextech/title_divider.png" id="10_divider"]
 

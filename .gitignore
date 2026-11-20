@@ -3,8 +3,7 @@
 /android/
 /ios/
 
-# Imported assets (Godot 4 uses .godot/imported, but legacy or misconfig might leave these)
-*.import
+# Keep Godot import sidecars versioned to preserve resource UIDs.
 
 # Binary Tools
 rcedit-x64.exe
@@ -15,11 +14,16 @@ rcedit-x64.exe
 # Vendored addon source repo (has its own .git); only addons/ is shipped
 /native/
 
+# Rust build outputs (keep Godot from importing Cargo artifacts)
+/verified/target/*
+!/verified/target/.gdignore
+
 # Build Artifacts & Backups
 *.exe
 *.pck
 *.tmp
-/build/
+/build/*
+!/build/.gdignore
 
 # User Data & sensitive configs
 Data/profiles_data.json

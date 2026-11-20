@@ -3,7 +3,7 @@
 [ext_resource type="Script" uid="uid://bc7qhx1yer8kc" path="res://src/ui/left_menu_handler.gd" id="1_leftmenu"]
 [ext_resource type="Texture2D" uid="uid://spw7crlolwoa" path="res://assets/icons/ui/icon_add.svg" id="2_addicon"]
 [ext_resource type="Texture2D" uid="uid://3syptduwhphh" path="res://assets/icons/ui/icon_settings.svg" id="3_settingsicon"]
-[ext_resource type="Texture2D" uid="uid://dgdxtpsyq0png" path="res://assets/icons/no_bg.png" id="4_logo"]
+[ext_resource type="Texture2D" uid="uid://b0a6n7o3bqmfl" path="res://assets/icons/no_bg.png" id="4_logo"]
 [ext_resource type="Texture2D" uid="uid://c31d88eqkupo5" path="res://assets/icons/ui/icon_home.svg" id="5_homeicon"]
 [ext_resource type="Shader" path="res://shaders/menu_glow.gdshader" id="6_glowshader"]
 

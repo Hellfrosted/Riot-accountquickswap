@@ -23,14 +23,14 @@ func _enter_tree() -> void:
 		"StyleBoxFancy",
 		"StyleBox",
 		preload("uid://bkl6g25jwb47h"),
-		preload("uid://ds1a2dtd5mvjg")
+		preload("uid://bebobljg8r8t")
 	)
 
 	add_custom_type(
 		"StyleBorder",
 		"Resource",
 		preload("uid://cjmmhbp1b5312"),
-		preload("uid://bvvu8c56q60gy")
+		preload("uid://dlg51jla1cl8r")
 	)
 
 func _exit_tree() -> void:
