@@ -32,6 +32,14 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 
 ![Stay signed in](.github/assets/stay_signed_in.gif)
 
+## Resizable window
+
+Riot Switcher uses a standard resizable Windows window. Drag any edge or corner
+to choose a practical size; the app remembers the last window size when it
+reopens. Settings → Window size also keeps 16:9, 21:9 and 32:9 presets as quick
+shortcuts, including **3440 × 1440**, 2560 × 1080, 3840 × 1600 and 5120 × 2160.
+The interface scales from a 1280 × 720 reference size.
+
 ## Building
 
 Open the project in the Godot editor. The Catui Builder addon adds a panel at the bottom of the editor: pick the engine modules you want and press Build. The result is a lightweight Godot template used to export Riot Switcher.

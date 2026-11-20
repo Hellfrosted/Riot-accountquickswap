@@ -33,6 +33,15 @@ func get_value(key: String, default: Variant = null) -> Variant:
 	return value
 
 
+# Returns the already-loaded config without touching the disk again.
+# Used at startup because the autoload has already read configs.json in its _ready().
+func get_snapshot() -> Dictionary:
+	_lock.lock()
+	var snapshot: Dictionary = _data.duplicate()
+	_lock.unlock()
+	return snapshot
+
+
 # Sets a value and persists immediately.
 func set_value_and_save(key: String, value: Variant) -> bool:
 	_lock.lock()

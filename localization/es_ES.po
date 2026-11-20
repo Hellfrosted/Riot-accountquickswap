@@ -383,12 +383,12 @@ msgid "Choose the interface accent used by navigation and the animated backgroun
 msgstr "Elige el color de acento usado en la navegación y el fondo animado."
 
 #: scenes/settings_menu.tscn
-msgid "Resolution"
-msgstr "Resolución"
+msgid "Window size"
+msgstr "Tamaño de ventana"
 
 #: scenes/settings_menu.tscn
-msgid "Changes the application window size."
-msgstr "Cambia el tamaño de la ventana de la aplicación."
+msgid "Resize by dragging the window borders, or choose a preset."
+msgstr "Cambia el tamaño arrastrando los bordes o elige un ajuste."
 
 #: src/ui/accent_setting.gd
 msgid "White"

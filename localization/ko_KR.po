@@ -383,12 +383,12 @@ msgid "Choose the interface accent used by navigation and the animated backgroun
 msgstr "탐색 및 애니메이션 배경에 사용되는 인터페이스 강조 색상을 선택합니다."
 
 #: scenes/settings_menu.tscn
-msgid "Resolution"
-msgstr "해상도"
+msgid "Window size"
+msgstr "창 크기"
 
 #: scenes/settings_menu.tscn
-msgid "Changes the application window size."
-msgstr "애플리케이션 창 크기를 변경합니다."
+msgid "Resize by dragging the window borders, or choose a preset."
+msgstr "창 테두리를 끌어 크기를 조정하거나 프리셋을 선택하세요."
 
 #: src/ui/accent_setting.gd
 msgid "White"

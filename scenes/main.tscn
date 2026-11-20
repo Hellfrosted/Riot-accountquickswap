@@ -4,16 +4,13 @@
 [ext_resource type="Script" uid="uid://dsiapwce0qph6" path="res://src/ui/profile_grid_controller.gd" id="2_gqmmt"]
 [ext_resource type="FontFile" uid="uid://bfy024uro6jv4" path="res://assets/fonts/BeaufortforLoL-Bold.otf" id="2_tuiqe"]
 [ext_resource type="Script" uid="uid://bc7qhx1yer8kc" path="res://src/ui/left_menu_handler.gd" id="3_0ld40"]
-[ext_resource type="Script" uid="uid://bmhqxoxdti76p" path="res://src/ui/window_buttons.gd" id="4_sm8vm"]
 [ext_resource type="Texture2D" uid="uid://spw7crlolwoa" path="res://assets/icons/ui/icon_add.svg" id="6_36k36"]
 [ext_resource type="Texture2D" uid="uid://3syptduwhphh" path="res://assets/icons/ui/icon_settings.svg" id="6_vqjbp"]
 [ext_resource type="Texture2D" uid="uid://dgdxtpsyq0png" path="res://assets/icons/no_bg.png" id="7_a8y0u"]
 [ext_resource type="Texture2D" uid="uid://c31d88eqkupo5" path="res://assets/icons/ui/icon_home.svg" id="7_jmtl2"]
 [ext_resource type="Shader" uid="uid://cswe7248fk0td" path="res://shaders/glow.gdshader" id="7_myoxr"]
-[ext_resource type="Script" uid="uid://dxcm2e2j4ubiw" path="res://src/ui/upper_side.gd" id="8_njgeq"]
 [ext_resource type="FontFile" uid="uid://dfei6q4y1tko7" path="res://assets/fonts/Spiegel-Regular.otf" id="9_spiegel"]
 [ext_resource type="Texture2D" uid="uid://dseqg338dmthe" path="res://assets/icons/hextech/hextech-lines-bg.png" id="10_hexbg"]
-[ext_resource type="Texture2D" uid="uid://drrnkkjhq0hud" path="res://assets/icons/ui/icon_github.png" id="11_qja53"]
 [ext_resource type="PackedScene" uid="uid://w3jljyf63rcp" path="res://scenes/add_menu.tscn" id="12_7avnf"]
 [ext_resource type="Texture2D" uid="uid://hcthreovvsjp" path="res://assets/icons/hextech/title_divider.png" id="13_divider"]
 [ext_resource type="Script" uid="uid://b7k3ohhrolpu8" path="res://src/ui/systemtray.gd" id="14_a8y0u"]
@@ -290,16 +287,16 @@ stretch_mode = 6
 
 [node name="home" type="Control" parent="." unique_id=1481071262]
 layout_mode = 1
-anchors_preset = 6
-anchor_left = 1.0
+anchors_preset = 0
+anchor_left = 0.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_left = -1164.0
+offset_left = 116.0
 offset_top = -255.0
 offset_right = -75.0
 offset_bottom = 290.0
-grow_horizontal = 0
+grow_horizontal = 2
 grow_vertical = 2
 
 [node name="riot" type="Label" parent="home" unique_id=147181058]
@@ -674,81 +671,17 @@ visible = false
 z_index = 12
 layout_mode = 1
 
-[node name="upper_side" type="Control" parent="." unique_id=1838701198]
-z_index = 102
-anchors_preset = 0
-offset_left = 80.0
-offset_right = 1212.0
-offset_bottom = 43.0
-mouse_filter = 1
-script = ExtResource("8_njgeq")
-
-[node name="window_buttons" type="Control" parent="upper_side" unique_id=719105557]
-anchors_preset = 0
-offset_left = 1115.0
-offset_top = 1.0
-offset_right = 1200.0
-offset_bottom = 33.0
-mouse_filter = 1
-script = ExtResource("4_sm8vm")
-
-[node name="x" type="Button" parent="upper_side/window_buttons" unique_id=1594036698]
-layout_mode = 0
-offset_left = 48.0
-offset_right = 85.0
-offset_bottom = 31.0
-mouse_default_cursor_shape = 2
-theme = SubResource("Theme_qxabq")
-text = "x"
-
-[node name="-" type="Button" parent="upper_side/window_buttons" unique_id=894216535]
-layout_mode = 0
-offset_left = 12.0
-offset_top = 2.0
-offset_right = 48.0
-offset_bottom = 33.0
-mouse_default_cursor_shape = 2
-theme = SubResource("Theme_3cans")
-text = "-"
-
-[node name="git_button" type="Panel" parent="upper_side" unique_id=1922987069]
-visible = false
-layout_mode = 0
-offset_left = 249.0
-offset_top = 50.0
-offset_right = 279.0
-offset_bottom = 78.0
-theme_override_styles/panel = SubResource("StyleBoxFlat_0rk4d")
-
-[node name="TextureRect" type="TextureRect" parent="upper_side/git_button" unique_id=326144315]
-layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -9.0
-offset_top = -9.0
-offset_right = 9.0
-offset_bottom = 9.0
-grow_horizontal = 2
-grow_vertical = 2
-texture = ExtResource("11_qja53")
-expand_mode = 1
-
-[node name="Button" type="Button" parent="upper_side/git_button" unique_id=459449927]
-layout_mode = 0
-offset_right = 29.0
-offset_bottom = 27.0
-mouse_default_cursor_shape = 2
-flat = true
 
 [node name="versioncontrol" type="Control" parent="." unique_id=129606918]
-anchors_preset = 0
-offset_left = 1255.0
-offset_top = 706.0
-offset_right = 1279.0
-offset_bottom = 714.0
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -24.0
+offset_top = -14.0
+offset_right = 0.0
+offset_bottom = -6.0
 
 [node name="Label" type="Label" parent="versioncontrol" unique_id=5851535]
 layout_mode = 1

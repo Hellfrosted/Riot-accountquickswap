@@ -383,12 +383,12 @@ msgid "Choose the interface accent used by navigation and the animated backgroun
 msgstr "Chọn màu nhấn giao diện cho thanh điều hướng và hình nền động."
 
 #: scenes/settings_menu.tscn
-msgid "Resolution"
-msgstr "Độ phân giải"
+msgid "Window size"
+msgstr "Kích thước cửa sổ"
 
 #: scenes/settings_menu.tscn
-msgid "Changes the application window size."
-msgstr "Thay đổi kích thước cửa sổ ứng dụng."
+msgid "Resize by dragging the window borders, or choose a preset."
+msgstr "Kéo viền cửa sổ để đổi kích thước hoặc chọn kích thước đặt trước."
 
 #: src/ui/accent_setting.gd
 msgid "White"

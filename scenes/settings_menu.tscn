@@ -172,10 +172,11 @@ script = ExtResource("1_settingsctrl")
 
 [node name="Panel" type="Panel" parent="." unique_id=328800751]
 layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = 80.0
 offset_top = 32.0
-offset_right = 1282.0
-offset_bottom = 720.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_orfc4")
 
@@ -217,11 +218,14 @@ theme_override_font_sizes/font_size = 42
 text = "Settings"
 
 [node name="GridContainer" type="GridContainer" parent="." unique_id=375675035]
-layout_mode = 0
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = 124.0
 offset_top = 136.0
-offset_right = 1220.0
-offset_bottom = 680.0
+offset_right = -60.0
+offset_bottom = -40.0
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_constants/h_separation = 24
@@ -615,7 +619,7 @@ offset_bottom = 41.0
 theme_override_colors/font_color = Color(0.9412, 0.902, 0.8235, 1)
 theme_override_fonts/font = ExtResource("2_tuiqe")
 theme_override_font_sizes/font_size = 20
-text = "Resolution"
+text = "Window size"
 
 [node name="OptionButton" type="OptionButton" parent="GridContainer/resolution/Panel" unique_id=2027001004]
 layout_mode = 0
@@ -638,7 +642,7 @@ offset_bottom = 110.0
 theme_override_colors/font_color = Color(0.6275, 0.6078, 0.549, 1)
 theme_override_fonts/font = ExtResource("1_e2qsc")
 theme_override_font_sizes/font_size = 13
-text = "Changes the application window size."
+text = "Resize by dragging the window borders, or choose a preset."
 
 [node name="backup_profiles" parent="GridContainer" unique_id=2026001001 instance=ExtResource("11_backupcard")]
 layout_mode = 2

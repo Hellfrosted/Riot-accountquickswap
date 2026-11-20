@@ -10,7 +10,6 @@ extends Control
 @onready var edit_profile_modal: Control = $edit_profile_modal if has_node("edit_profile_modal") else find_child("edit_profile_modal", true, false)
 @onready var boot_screen: Control = $boot if has_node("boot") else find_child("boot", true, false)
 @onready var system_tray: Node = $systemtray if has_node("systemtray") else find_child("systemtray", true, false)
-@onready var upper_side: Control = $upper_side if has_node("upper_side") else find_child("upper_side", true, false)
 
 var riot_client_location: String = ""
 var _current_active_view: Control = null
@@ -19,6 +18,7 @@ var _home_title_tween: Tween = null
 var _accent_color_sources: Dictionary = {}
 var _accent_style_sources: Dictionary = {}
 var _accent_modulate_sources: Dictionary = {}
+var _window_geometry_save_timer: Timer
 
 const ACCENT_PRESETS := {
 	"red": Color("#ff0000"), "white": Color("#f0e6d2"),
@@ -30,14 +30,15 @@ const ACCENT_PRESETS := {
 
 
 func _ready() -> void:
-	# Do not let the opaque scene background flash while the transparent window is initializing.
+	# Keep the scene hidden until startup setup is complete.
 	visible = false
-	# Ensure transparent clear color for smooth desktop alpha blending
-	get_tree().root.transparent_bg = true
-	RenderingServer.set_default_clear_color(Color(0, 0, 0, 0))
+	get_tree().root.transparent_bg = false
+	RenderingServer.set_default_clear_color(Color.BLACK)
 	modulate.a = 0.0
 
-	_setup_window_icon()
+	# Icon decoding is not needed for the first frame; defer it so the UI can appear sooner.
+	call_deferred("_setup_window_icon")
+	var config_existed_before_migration := FileAccess.file_exists(AppPaths.CONFIG_FILE)
 	AppPaths.migrate_legacy_data()
 	# We handle NOTIFICATION_WM_CLOSE_REQUEST ourselves (minimize to tray).
 	get_tree().auto_accept_quit = false
@@ -67,7 +68,21 @@ func _ready() -> void:
 
 	# Load persisted data before wiring the grid so it can adopt a profile that was left running when the app last exited.
 	ProfileManager.load_profiles_data()
-	ConfigManager.load_configs()
+	# ConfigManager (an autoload) already read configs.json in its own _ready().
+	# Re-reading it here meant a second disk parse on every launch; use the
+	# in-memory snapshot and drive the same update path once instead.
+	var initial_config: Dictionary
+	if config_existed_before_migration or not FileAccess.file_exists(AppPaths.CONFIG_FILE):
+		initial_config = ConfigManager.get_snapshot()
+	else:
+		# One-time legacy migration just created configs.json; reload it once.
+		initial_config = ConfigManager.load_configs()
+	# Applies the accent, resolves the client location, sets boot-screen
+	# visibility and the warning state in a single pass. Calling _apply_accent
+	# separately used to walk and restyle the whole scene tree twice at launch.
+	# This must run before the grid is wired so it receives the client location.
+	_on_configs_updated(initial_config)
+	_configure_resizable_window(initial_config)
 
 	if profile_grid:
 		profile_grid.set_dependencies(ProfileManager, riot_client_location)
@@ -76,7 +91,6 @@ func _ready() -> void:
 	if not ProfileManager.profiles_updated.is_connected(_on_profiles_updated):
 		ProfileManager.profiles_updated.connect(_on_profiles_updated)
 
-	_apply_accent(String(ConfigManager.get_value("AccentColor", "white")))
 	_setup_export_safe_theme_dropdowns()
 
 	_show_home_view()
@@ -84,9 +98,51 @@ func _ready() -> void:
 	_set_version_label()
 
 
+func _configure_resizable_window(config: Dictionary) -> void:
+	var window := get_window()
+	if not window:
+		return
+
+	window.min_size = Vector2i(960, 540)
+	window.content_scale_size = Vector2i(1280, 720)
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+
+	var saved_size: Variant = config.get("WindowSize", [])
+	if saved_size is Array and saved_size.size() >= 2:
+		var saved_width: Variant = saved_size[0]
+		var saved_height: Variant = saved_size[1]
+		if (saved_width is int or saved_width is float) and (saved_height is int or saved_height is float):
+			window.size = Vector2i(maxi(960, int(saved_width)), maxi(540, int(saved_height)))
+
+	_window_geometry_save_timer = Timer.new()
+	_window_geometry_save_timer.one_shot = true
+	_window_geometry_save_timer.wait_time = 0.5
+	add_child(_window_geometry_save_timer)
+	_window_geometry_save_timer.timeout.connect(_save_window_geometry)
+	window.size_changed.connect(_schedule_window_geometry_save)
+
+
+func _schedule_window_geometry_save() -> void:
+	if _window_geometry_save_timer:
+		_window_geometry_save_timer.start()
+
+
+func _save_window_geometry() -> void:
+	var window := get_window()
+	if window:
+		ConfigManager.set_value_and_save("WindowSize", [window.size.x, window.size.y])
+
+
 func _setup_export_safe_theme_dropdowns() -> void:
-	var accent_option := get_node_or_null("settings_menu/GridContainer/cleanlogs/Panel/OptionButton") as OptionButton
-	var theme_option := get_node_or_null("settings_menu/GridContainer/cleanlogs/Panel/UIOptionButton") as OptionButton
+	# The settings grid lives inside a runtime-added ScrollContainer.
+	var grid: Node = settings_menu.get_node_or_null("SettingsScroll/GridContainer") if settings_menu else null
+	if not grid:
+		grid = settings_menu.get_node_or_null("GridContainer") if settings_menu else null
+	var accent_option: OptionButton = null
+	var theme_option: OptionButton = null
+	if grid:
+		accent_option = grid.get_node_or_null("cleanlogs/Panel/OptionButton") as OptionButton
+		theme_option = grid.get_node_or_null("cleanlogs/Panel/UIOptionButton") as OptionButton
 	if not accent_option or not theme_option:
 		return
 	var accent_keys := ["white", "gold", "red", "blue", "green", "violet", "cyan", "orange", "pink", "gray"]
@@ -102,12 +158,12 @@ func _setup_export_safe_theme_dropdowns() -> void:
 		theme_option.add_item(theme_labels[i], i)
 		theme_option.set_item_metadata(i, theme_keys[i])
 	var accent := String(ConfigManager.get_value("AccentColor", "white")).to_lower()
-	var theme := String(ConfigManager.get_value("UIStyle", "fancy")).to_lower()
+	var ui_style := String(ConfigManager.get_value("UIStyle", "fancy")).to_lower()
 	var accent_idx := accent_keys.find(accent)
-	var theme_idx := theme_keys.find(theme)
+	var theme_idx := theme_keys.find(ui_style)
 	accent_option.select(maxi(accent_idx, 0))
 	theme_option.select(maxi(theme_idx, 0))
-	accent_option.disabled = theme == "clean" or theme == "league_client"
+	accent_option.disabled = ui_style == "clean" or ui_style == "league_client"
 	if not accent_option.item_selected.is_connected(_on_export_accent_selected):
 		accent_option.item_selected.connect(_on_export_accent_selected)
 	if not theme_option.item_selected.is_connected(_on_export_theme_selected):
@@ -183,14 +239,14 @@ func _play_startup_entrance() -> void:
 	if left_menu_handler:
 		left_menu_handler.modulate.a = 0.0
 
-	# Wait for the transparent window to be composited before showing the scene.
+	# Let the native window settle before revealing the scene. The original third
+	# blank frame only delayed the moment the UI became visible.
 	await get_tree().process_frame
 	await get_tree().process_frame
 	visible = true
-	await get_tree().process_frame
 
 	# 1.
-	const FADE_DURATION := 0.2
+	const FADE_DURATION := 0.12
 	var window_tween := create_tween()
 	window_tween.tween_property(self, "modulate:a", 1.0, FADE_DURATION).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
@@ -1013,6 +1069,7 @@ func _set_boot_visible(show_boot: bool) -> void:
 
 # Saves the running session and terminates the application cleanly.
 func save_session_and_quit() -> void:
+	_save_window_geometry()
 	if profile_grid and is_instance_valid(profile_grid):
 		profile_grid.save_running_session()
 	if PresenceManager != null:

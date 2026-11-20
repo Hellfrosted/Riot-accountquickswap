@@ -383,12 +383,12 @@ msgid "Choose the interface accent used by navigation and the animated backgroun
 msgstr "选择用于导航和动态背景的界面强调色。"
 
 #: scenes/settings_menu.tscn
-msgid "Resolution"
-msgstr "分辨率"
+msgid "Window size"
+msgstr "窗口大小"
 
 #: scenes/settings_menu.tscn
-msgid "Changes the application window size."
-msgstr "更改应用程序窗口大小。"
+msgid "Resize by dragging the window borders, or choose a preset."
+msgstr "拖动窗口边框调整大小，或选择预设尺寸。"
 
 #: src/ui/accent_setting.gd
 msgid "White"
