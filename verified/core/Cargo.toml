@@ -1,0 +1,17 @@
+[package]
+name = "riot_verified_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+# Matches Verus release 0.2026.11.02.8bf68ee.
+vstd = "=0.0.0-2026-11-01-0251"
+
+[package.metadata.verus]
+verify = true

@@ -1,0 +1,14 @@
+[package]
+name = "riot_verified_extension"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+godot = { version = "=0.5.5", default-features = false, features = ["api-4-7"] }
+riot_verified_core = { path = "../core" }

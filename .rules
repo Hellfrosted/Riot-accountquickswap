@@ -1,0 +1,20 @@
+# 2026-11-20: Add the Rust/Verus allocation core and Windows proof/build CI.
+
+- `sgconfig.yml` loads rule files from `rules/`.
+- The Zed ast-grep extension does not register GDScript. Do not expect `.gd`
+  diagnostics from it or add a custom native parser as a workaround.
+- Add rules only for languages registered by the extension and supported by the
+  installed ast-grep CLI.
+
+## Verified native core
+
+- `verified/core` contains the production Verus functions; `verified/extension`
+  is the Godot Rust wrapper. Keep proof claims limited to the contracts checked
+  in the core. Filesystem snapshots, bindings, and GDScript are outside them.
+- Run `verified/verify.ps1 -Release` after core changes. Cargo compilation alone
+  does not check proofs. Keep Verus, Rust, and `vstd` pins aligned.
+- Build the native DLL before Godot import; release exports require the release
+  DLL and a template with GDExtension support. Windows x64 is the supported target.
+- Profile allocation uses the native implementation without a GDScript fallback.
+  Preserve existing valid directory names; new names use bounded ASCII stems.
+- See `verified/README.md` for proof boundaries and reproducible build commands.
