@@ -15,12 +15,12 @@ func _ready() -> void:
 		_minimize_button.pressed.connect(_on_minimize_button_pressed)
 
 
-# Handles close button press: saves session if main exists, then terminates the app.
+# Handles close button press: hides to tray (or quits, depending on Settings).
 func _on_close_button_pressed() -> void:
 	if is_inside_tree():
 		var main_node := get_tree().root.get_node_or_null("main")
-		if main_node and main_node.has_method("save_session_and_quit"):
-			main_node.save_session_and_quit()
+		if main_node and main_node.has_method("close_to_tray_or_quit"):
+			main_node.close_to_tray_or_quit()
 			return
 	get_tree().quit()
 

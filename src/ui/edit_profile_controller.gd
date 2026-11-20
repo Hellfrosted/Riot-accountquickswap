@@ -15,6 +15,7 @@ var _current_bg_path: String = ""
 var _is_open: bool = false
 var _anim_tween: Tween = null
 var _cascade_tweens: Array[Tween] = []
+var _modal_backgrounds_loaded: bool = false
 
 @onready var _backdrop: ColorRect = $backdrop if has_node("backdrop") else find_child("backdrop", true, false)
 @onready var _panel: Panel = $Panel if has_node("Panel") else find_child("Panel", true, false)
@@ -29,6 +30,8 @@ var _cascade_tweens: Array[Tween] = []
 @onready var _cancel_button: Button = $Panel/actions/cancel_button if has_node("Panel/actions/cancel_button") else find_child("cancel_button", true, false)
 @onready var _save_button: Button = $Panel/actions/save_button if has_node("Panel/actions/save_button") else find_child("save_button", true, false)
 @onready var _error_label: Label = $Panel/error/Label if has_node("Panel/error/Label") else find_child("Label", true, false)
+
+var _pbe_check: CheckButton = null
 
 
 const TOTAL_PRESET_BACKGROUNDS := 20
@@ -46,6 +49,7 @@ func _ready() -> void:
 		profile_manager = ProfileManager
 
 	_ensure_modal_layout_and_backgrounds()
+	_ensure_pbe_toggle()
 
 	_cancel_button.pressed.connect(close)
 	_cancel_button.set_meta("sfx", &"cancel")
@@ -72,6 +76,24 @@ func _ready() -> void:
 			card_inner_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	_connect_preset_buttons()
+
+
+func _ensure_pbe_toggle() -> void:
+	if not _panel or _pbe_check != null:
+		return
+	_pbe_check = _panel.get_node_or_null("pbe_check") as CheckButton
+	if _pbe_check:
+		return
+	_pbe_check = CheckButton.new()
+	_pbe_check.name = "pbe_check"
+	_pbe_check.text = "Use PBE (Public Beta Environment)"
+	_pbe_check.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_pbe_check.offset_left = 540.0
+	_pbe_check.offset_top = 315.0
+	_pbe_check.offset_right = 830.0
+	_pbe_check.offset_bottom = 351.0
+	_pbe_check.add_theme_font_size_override("font_size", 13)
+	_panel.add_child(_pbe_check)
 
 
 func _ensure_modal_layout_and_backgrounds() -> void:
@@ -259,9 +281,21 @@ func _ensure_modal_layout_and_backgrounds() -> void:
 			tex_rect.offset_bottom = 0.0
 			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			var img_path := "res://assets/backgrounds/profiles_bg/%d.webp" % (i + 1)
-			if ResourceLoader.exists(img_path):
-				tex_rect.texture = load(img_path)
+			# Defer decoding until the modal is first opened (see _load_modal_background_textures).
+			tex_rect.set_meta("bg_index", i + 1)
+
+
+func _load_modal_background_textures() -> void:
+	if _modal_backgrounds_loaded or not _backgrounds_container:
+		return
+	_modal_backgrounds_loaded = true
+	for card in _backgrounds_container.get_children():
+		var tex_rect := card.get_node_or_null("TextureRect") as TextureRect
+		if not tex_rect or not tex_rect.has_meta("bg_index"):
+			continue
+		var img_path := "res://assets/backgrounds/profiles_bg/%d.webp" % int(tex_rect.get_meta("bg_index"))
+		if ResourceLoader.exists(img_path):
+			tex_rect.texture = load(img_path)
 
 
 func _connect_preset_buttons() -> void:
@@ -282,7 +316,12 @@ func open_edit(profile_data: Dictionary) -> void:
 	if profile_data.is_empty():
 		return
 
+	_load_modal_background_textures()
 	_original_profile_data = profile_data.duplicate()
+	if _pbe_check:
+		var pbe_value: bool = bool(profile_data["use_pbe"]) if profile_data.has("use_pbe") \
+			else bool(ConfigManager.get_value("UsePbe", false))
+		_pbe_check.button_pressed = pbe_value
 	var current_name: String = profile_data.get("profile_name", "")
 	_current_bg_path = profile_data.get("custom_background_image", "")
 
@@ -500,7 +539,8 @@ func _on_save_pressed() -> void:
 		_current_bg_path,
 		true,
 		true,
-		description
+		description,
+		bool(_pbe_check.button_pressed) if _pbe_check else null
 	)
 
 	if not success:

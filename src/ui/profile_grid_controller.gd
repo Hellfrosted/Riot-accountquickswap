@@ -8,7 +8,7 @@ signal edit_profile_requested(profile_data: Dictionary)
 const PROFILE_BUTTON_SCENE: PackedScene = preload("res://scenes/components/profile_button.tscn")
 const DEFAULT_BG_PATH := "res://assets/backgrounds/default_bg.webp"
 const CLIENT_EXE := "RiotClientServices.exe"
-const LAUNCH_ARGS: Array[String] = ["--launch-product=league_of_legends", "--launch-patchline=live"]
+const LAUNCH_ARGS: Array[String] = ["--launch-product=league_of_legends"]
 
 @export var card_size: Vector2 = Vector2(181, 50)
 const HYSTERESIS_FACTOR := 0.20 # 15px deadband on 75px pitch to completely prevent jitter
@@ -102,6 +102,22 @@ func get_running_profile_name() -> String:
 	return _running_profile_name
 
 
+# True when the profile (or the global fallback setting) targets PBE instead of live.
+func _use_pbe_for_profile(profile_name: String) -> bool:
+	if not profile_name.is_empty() and profile_manager and profile_manager.has_method("get_profile"):
+		var profile: Dictionary = profile_manager.get_profile(profile_name)
+		if profile.has("use_pbe"):
+			return bool(profile.get("use_pbe", false))
+	return bool(ConfigManager.get_value("UsePbe", false))
+
+
+func _build_launch_args(profile_name: String) -> Array[String]:
+	var args: Array[String] = LAUNCH_ARGS.duplicate()
+	var patchline := Constants.PATCHLINE_PBE if _use_pbe_for_profile(profile_name) else Constants.PATCHLINE_LIVE
+	args.append("--launch-patchline=%s" % patchline)
+	return args
+
+
 # Best-effort save of the running profile's session (used before quitting).
 func save_running_session() -> void:
 	if not profile_manager:
@@ -122,6 +138,7 @@ func save_running_session() -> void:
 		return
 
 	profile_manager.save_profile_session(_running_profile_name, riot_client_location)
+	RiotClientSettingsSync.capture_from_live(riot_client_location)
 
 
 
@@ -534,7 +551,7 @@ func _on_summoner_stats_fetched(stats: Dictionary) -> void:
 func _start_lcu_watchdog(profile_name: String) -> void:
 	if not _lcu_injector or profile_name.is_empty():
 		return
-	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location)
+	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(profile_name))
 	if league_dir.is_empty():
 		return
 	var persisted_path := ""
@@ -594,12 +611,18 @@ func _session_swap_worker(previous_profile: String, next_profile: String, execut
 			printerr("ProfileGridController: Failed to save session of '%s'." % previous_profile)
 			success = false
 		_save_shared_game_settings(previous_profile)
+		# Capture the shared Riot Client preferences while the live files still
+		# belong to the profile that is closing. Session files stay per-profile.
+		RiotClientSettingsSync.capture_from_live(riot_client_location)
 		OS.delay_msec(100) # Settle saved files on disk
 	if success and not profile_manager.restore_profile_session(next_profile, riot_client_location):
 		printerr("ProfileGridController: Failed to restore session of '%s'." % next_profile)
 		success = false
 	if success:
 		_restore_shared_game_settings(next_profile)
+		# Restore the per-profile session first, then apply the shared client
+		# settings on top so every profile sees the same client preferences.
+		RiotClientSettingsSync.deploy_to_live(riot_client_location)
 		OS.delay_msec(150) # Settle game config files on disk before starting client
 
 	call_deferred("_on_swap_finished", next_profile, executable_path, success)
@@ -618,7 +641,7 @@ func _on_swap_finished(profile_name: String, executable_path: String, success: b
 
 	_update_progress_bar(_active_button, 75, true)
 
-	var launch_args: Array[String] = LAUNCH_ARGS.duplicate()
+	var launch_args: Array[String] = _build_launch_args(profile_name)
 	if PresenceManager != null and PresenceManager.is_appear_offline_enabled():
 		if PresenceManager.start_proxy():
 			launch_args = PresenceManager.get_launch_args(launch_args)
@@ -667,6 +690,7 @@ func _session_save_worker(profile_name: String) -> void:
 	OS.delay_msec(250) # Settle OS handles and file locks before session archive
 	var success: bool = profile_manager.save_profile_session(profile_name, riot_client_location)
 	_save_shared_game_settings(profile_name)
+	RiotClientSettingsSync.capture_from_live(riot_client_location)
 	OS.delay_msec(100) # Clean flush
 	call_deferred("_on_save_finished", success)
 
@@ -790,7 +814,7 @@ func _on_settings_watchdog_tick() -> void:
 		if not String(source_info["profile_dir"]).is_empty():
 			LeagueSettingsSync.copy_settings(live_config_dir, source_info["profile_dir"])
 		_watchdog_baseline = sig
-		var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location)
+		var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(_running_profile_name))
 		LcuInjector.trigger_cloud_save(league_dir)
 		print("[GameSettings] SUCESSO: Snapshot mestre atualizado a partir de '%s'! Todas as contas secundarias agora usarao essas novas configuracoes." % _running_profile_name)
 	else:
@@ -799,7 +823,7 @@ func _on_settings_watchdog_tick() -> void:
 
 
 func _live_league_config_dir() -> String:
-	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location)
+	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(_running_profile_name))
 	return league_dir.path_join("Config") if not league_dir.is_empty() else ""
 
 
@@ -834,7 +858,7 @@ func _save_shared_game_settings(profile_name: String) -> void:
 	if profile_name.is_empty():
 		return
 
-	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location)
+	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(profile_name))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
 	if live_config_dir.is_empty() or not LeagueSettingsSync.has_valid_settings(live_config_dir):
 		return
@@ -874,7 +898,7 @@ func _save_shared_game_settings(profile_name: String) -> void:
 
 # Restores game settings into live League/Config before launch.
 func _restore_shared_game_settings(next_profile: String = "") -> void:
-	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location)
+	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(next_profile))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
 	if live_config_dir.is_empty():
 		return

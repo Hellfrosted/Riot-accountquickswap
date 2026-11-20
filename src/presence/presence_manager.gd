@@ -28,7 +28,8 @@ var _tracked_pid: int = -1
 
 
 func _ready() -> void:
-	_deceive_proxy = DeceiveProxy.new(self)
+	# The proxy (and its certificate setup) is only needed when "Appear Offline"
+	# is actually used. Creating it lazily keeps app startup light.
 	print("[Presence/Manager] Initialized in state: ", _state_name(_current_state))
 
 
@@ -76,6 +77,8 @@ func start_proxy() -> bool:
 	_set_state(State.STARTING)
 	print("[Presence/Manager] Starting Deceive proxy layer...")
 
+	if _deceive_proxy == null:
+		_deceive_proxy = DeceiveProxy.new(self)
 	var err := _deceive_proxy.start()
 	if err != OK:
 		printerr("[Presence/Manager] Failed to start Deceive proxy. Error: ", err)

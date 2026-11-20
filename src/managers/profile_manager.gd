@@ -44,6 +44,7 @@ const FILE_TMP_SUFFIX := ".tmp"
 
 var _profiles: Array = []
 var _profiles_lock := Mutex.new()
+var _profile_load_blocked := false
 
 
 
@@ -53,7 +54,11 @@ func load_profiles_data() -> Array:
 	var data = JsonFile.load_data(AppPaths.PROFILES_FILE)
 	if data is Dictionary and data.get("profiles") is Array:
 		_profiles = data["profiles"]
-		_normalize_profiles()
+		if not _normalize_profiles():
+			_profile_load_blocked = true
+			_profiles = []
+			_profiles_lock.unlock()
+			return []
 	else:
 		_profiles = []
 		if FileAccess.file_exists(AppPaths.PROFILES_FILE):
@@ -62,6 +67,7 @@ func load_profiles_data() -> Array:
 			if DirAccess.copy_absolute(AppPaths.PROFILES_FILE, corrupt_backup) != OK:
 				printerr("ProfileManager: Failed to back up the corrupt profiles file!")
 		JsonFile.save_data(AppPaths.PROFILES_FILE, {"profiles": []})
+	_profile_load_blocked = false
 	var result: Array = _profiles.duplicate()
 	_profiles_lock.unlock()
 	profiles_updated.emit()
@@ -91,24 +97,27 @@ func has_profile(profile_name: String) -> bool:
 
 
 # Creates the profile directory and registers the profile.
-func add_profile(profile_name: String, background_path: String, has_custom_name: bool = true, description: String = "") -> bool:
+func add_profile(profile_name: String, background_path: String, has_custom_name: bool = true, description: String = "", use_pbe: bool = false) -> bool:
 	if profile_name.is_empty():
 		printerr("ProfileManager: Profile name cannot be empty.")
 		return false
 
 	_profiles_lock.lock()
+	if _profile_load_blocked:
+		_profiles_lock.unlock()
+		printerr("ProfileManager: Reload profiles successfully before adding a profile.")
+		return false
 	if not _find_profile_unsafe(profile_name).is_empty():
 		_profiles_lock.unlock()
 		printerr("ProfileManager: Profile '%s' already exists." % profile_name)
 		return false
 
 	# Resolve a directory name that no other profile or on-disk folder uses, so two names like "A B" and "A_B" can never share (and corrupt) a session.
-	var directory_name := _resolve_unique_directory_name(_sanitize_directory_name(profile_name))
-	var profile_dir := AppPaths.PROFILES_DIR.path_join(directory_name)
-	if DirAccess.make_dir_recursive_absolute(profile_dir) != OK:
+	var directory_name := _resolve_unique_directory_name(profile_name, true)
+	if directory_name.is_empty():
 		_profiles_lock.unlock()
-		printerr("ProfileManager: Failed to create profile directory: ", profile_dir)
 		return false
+	var profile_dir := AppPaths.PROFILES_DIR.path_join(directory_name)
 
 	var new_profile := {
 		"profile_name": profile_name,
@@ -123,6 +132,7 @@ func add_profile(profile_name: String, background_path: String, has_custom_name:
 		"rank_division": "",
 		"rank_lp": 0,
 		"profile_icon_id": 0,
+		"use_pbe": use_pbe,
 	}
 	_profiles.append(new_profile)
 	if not _save_profiles_file():
@@ -188,6 +198,10 @@ func delete_profile(profile_name: String) -> bool:
 func delete_all_profiles() -> bool:
 	print("ProfileManager: Deleting all profiles...")
 	_profiles_lock.lock()
+	if _profile_load_blocked:
+		_profiles_lock.unlock()
+		printerr("ProfileManager: Reload profiles successfully before deleting profiles.")
+		return false
 	var saved: bool = JsonFile.save_data(AppPaths.PROFILES_FILE, {"profiles": []})
 	if not saved:
 		_profiles_lock.unlock()
@@ -312,7 +326,8 @@ func update_profile(
 	new_background_path: String = "",
 	rename_directory: bool = true,
 	has_custom_name: Variant = null,
-	description: String = ""
+	description: String = "",
+	use_pbe: Variant = null
 ) -> bool:
 	var trimmed_new_name := new_name.strip_edges()
 	if trimmed_new_name.is_empty():
@@ -337,11 +352,15 @@ func update_profile(
 	var old_bg_path: String = profile.get("custom_background_image", "")
 	var old_has_custom: Variant = profile.get("has_custom_name", true)
 	var old_description: String = profile.get("description", "")
+	var old_use_pbe: bool = bool(profile.get("use_pbe", false))
 	var dir_renamed := false
 
 	# 1.
 	if rename_directory and trimmed_new_name != old_name:
-		var proposed_dir := _sanitize_directory_name(trimmed_new_name)
+		var proposed_dir := _resolve_unique_directory_name(trimmed_new_name)
+		if proposed_dir.is_empty():
+			_profiles_lock.unlock()
+			return false
 		if proposed_dir != old_dir_name:
 			if not _rename_profile_directory(old_dir_name, proposed_dir):
 				_profiles_lock.unlock()
@@ -358,6 +377,8 @@ func update_profile(
 	if has_custom_name != null:
 		profile["has_custom_name"] = bool(has_custom_name)
 	profile["description"] = description.strip_edges()
+	if use_pbe != null:
+		profile["use_pbe"] = bool(use_pbe)
 
 	# 3.
 	if not _save_profiles_file():
@@ -366,6 +387,7 @@ func update_profile(
 		profile["custom_background_image"] = old_bg_path
 		profile["has_custom_name"] = old_has_custom
 		profile["description"] = old_description
+		profile["use_pbe"] = old_use_pbe
 		if dir_renamed:
 			_rename_profile_directory(target_dir_name, old_dir_name)
 		_profiles_lock.unlock()
@@ -390,7 +412,7 @@ func update_profile(
 
 
 # Updates live account statistics (summoner name, level, rank tier, division, LP) captured from the LCU API and persists to disk.
-func update_profile_stats(profile_name: String, stats: Dictionary, emit_signal: bool = false) -> bool:
+func update_profile_stats(profile_name: String, stats: Dictionary, notify_listeners: bool = false) -> bool:
 	_profiles_lock.lock()
 	var profile := _find_profile_unsafe(profile_name)
 	if profile.is_empty():
@@ -434,7 +456,7 @@ func update_profile_stats(profile_name: String, stats: Dictionary, emit_signal: 
 	_profiles_lock.unlock()
 
 	if changed:
-		if emit_signal:
+		if notify_listeners:
 			profiles_updated.emit()
 		print("ProfileManager: Stats updated for profile '%s' (Tier: %s %s, Level: %s)." % [
 			profile_name,
@@ -538,7 +560,7 @@ func _get_profile_dir_unsafe(profile_name: String) -> String:
 
 
 # Fills in missing fields for profiles written by older versions and drops invalid entries.
-func _normalize_profiles() -> void:
+func _normalize_profiles() -> bool:
 	var changed := false
 	var normalized: Array = []
 	for entry in _profiles:
@@ -547,12 +569,13 @@ func _normalize_profiles() -> void:
 			continue
 		var profile: Dictionary = entry
 		var dir_name := str(profile.get("directory_name", ""))
-		if dir_name.is_empty():
-			profile["directory_name"] = _sanitize_directory_name(str(profile.get("profile_name", "profile")))
-			changed = true
-		elif not AppPaths.is_safe_dir_name(dir_name):
-			# Imported or hand-edited data may carry names like "../.." that would point session copies and deletes outside PROFILES_DIR.
-			profile["directory_name"] = _resolve_unique_directory_name(_sanitize_directory_name(str(profile.get("profile_name", "profile"))))
+		if dir_name.is_empty() or not AppPaths.is_safe_dir_name(dir_name):
+			# Allocate missing/unsafe legacy names against all other profiles too.
+			var allocated := _resolve_unique_directory_name(str(profile.get("profile_name", "profile")))
+			if allocated.is_empty():
+				printerr("ProfileManager: Profile normalization stopped; database was not saved.")
+				return false
+			profile["directory_name"] = allocated
 			changed = true
 		elif not profile["directory_name"] is String:
 			profile["directory_name"] = dir_name
@@ -592,35 +615,30 @@ func _normalize_profiles() -> void:
 		if not profile.has("profile_icon_id"):
 			profile["profile_icon_id"] = 0
 			changed = true
+		# use_pbe is intentionally left unset for legacy profiles: they follow
+		# the global "PBE by default" setting until explicitly edited.
 		normalized.append(profile)
 	if changed:
 		_profiles = normalized
 		JsonFile.save_data(AppPaths.PROFILES_FILE, {"profiles": _profiles})
 		print("ProfileManager: Normalized profile data (missing fields filled in).")
+	return true
 
 
-func _sanitize_directory_name(profile_name: String) -> String:
-	var sanitized := profile_name.validate_filename().replace(" ", "_")
-	if not AppPaths.is_safe_dir_name(sanitized):
-		sanitized = "profile_%d" % Time.get_unix_time_from_system()
-	return sanitized
-
-
-# Returns a directory name based on base_name that neither another profile nor an existing on-disk folder already uses.
-func _resolve_unique_directory_name(base_name: String) -> String:
-	var candidate := base_name
-	var suffix := 2
-	while _directory_name_in_use(candidate):
-		candidate = "%s_%d" % [base_name, suffix]
-		suffix += 1
-	return candidate
-
-
-func _directory_name_in_use(dir_name: String) -> bool:
-	for p: Dictionary in _profiles:
-		if p.get("directory_name", "") == dir_name:
-			return true
-	return DirAccess.dir_exists_absolute(AppPaths.PROFILES_DIR.path_join(dir_name))
+# The native wrapper supplies occupancy to the Verus-proven selection algorithm.
+# Creation is exclusive: a concurrent filesystem collision fails, never reuses data.
+func _resolve_unique_directory_name(profile_name: String, create: bool = false) -> String:
+	if not ClassDB.class_exists("VerifiedProfileAllocator"):
+		printerr("ProfileManager: Verified native extension is missing. Build verified/Cargo.toml before running.")
+		return ""
+	var reserved := PackedStringArray()
+	for entry in _profiles:
+		if entry is Dictionary:
+			reserved.append(str(entry.get("directory_name", "")))
+	var allocator = ClassDB.instantiate("VerifiedProfileAllocator")
+	return str(allocator.resolve_directory(
+		profile_name, ProjectSettings.globalize_path(AppPaths.PROFILES_DIR), reserved, create
+	))
 
 
 func _seed_shared_settings_for_new_profile(target_dir: String) -> void:
@@ -632,6 +650,9 @@ func _seed_shared_settings_for_new_profile(target_dir: String) -> void:
 
 
 func _save_profiles_file() -> bool:
+	if _profile_load_blocked:
+		printerr("ProfileManager: Refusing to overwrite profiles after a failed load.")
+		return false
 	if JsonFile.save_data(AppPaths.PROFILES_FILE, {"profiles": _profiles}):
 		return true
 	printerr("ProfileManager: Failed to save profiles file.")

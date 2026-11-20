@@ -276,7 +276,8 @@ func _setup_window_icon() -> void:
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_CLOSE_REQUEST:
-			save_session_and_quit()
+			_save_window_geometry()
+			close_to_tray_or_quit()
 		NOTIFICATION_APPLICATION_FOCUS_OUT:
 			Engine.max_fps = 5
 		NOTIFICATION_APPLICATION_FOCUS_IN:
@@ -443,7 +444,7 @@ func _is_settings_card_panel(control: Control) -> bool:
 	if not p:
 		return false
 	var gp := p.get_parent()
-	return gp != null and settings_menu != null and gp.get_parent() == settings_menu and gp is GridContainer
+	return gp != null and settings_menu != null and settings_menu.is_ancestor_of(gp) and gp is GridContainer
 
 
 func _apply_clean_settings_card_panel(panel_node: Panel, styled: StyleBoxFancy) -> void:
@@ -1037,12 +1038,14 @@ func _show_settings_view() -> void:
 
 func _show_add_profile_view() -> void:
 	_set_background_context("add")
+	if add_menu and add_menu.has_method("ensure_backgrounds_loaded"):
+		add_menu.ensure_backgrounds_loaded()
 	if add_menu and add_menu.has_method("reset_form"):
 		add_menu.reset_form()
 	_switch_to_view(add_menu)
 
 
-func _set_background_context(context: String) -> void:
+func _set_background_context(_context: String) -> void:
 	# The background is a static scene texture; menu changes do not mutate it.
 	return
 
@@ -1075,6 +1078,16 @@ func save_session_and_quit() -> void:
 	if PresenceManager != null:
 		PresenceManager.stop_proxy()
 	get_tree().quit()
+
+
+# Closing the window hides it to the tray by default (the tray icon's Exit
+# entry still quits). Users who prefer a real exit can turn it off in Settings.
+func close_to_tray_or_quit() -> void:
+	_save_window_geometry()
+	if bool(ConfigManager.get_value("CloseToTray", Constants.DEFAULT_CLOSE_TO_TRAY)):
+		_hide_to_tray()
+	else:
+		save_session_and_quit()
 
 
 # Closing the window hides it to the tray; the running session is saved so the account state is never lost.

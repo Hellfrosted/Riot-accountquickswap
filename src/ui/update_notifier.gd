@@ -2,7 +2,8 @@ extends Control
 
 # Bottom-right notifier that checks GitHub for a newer release and, when one exists, shows a clickable "Update available (x.x.x)" label that opens the releases page.
 
-const REQUEST_DELAY := 3.0
+const REQUEST_DELAY := 5.0
+const CONFIG_KEY_ENABLED := "CheckForUpdates"
 
 @onready var _button: Button = $update_label
 @onready var _http: HTTPRequest = $http
@@ -15,6 +16,8 @@ func _ready() -> void:
 	_button.pressed.connect(_on_button_pressed)
 	_http.request_completed.connect(_on_request_completed)
 
+	if not bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, true)):
+		return
 	# Delay the check so it never competes with startup work.
 	var timer := get_tree().create_timer(REQUEST_DELAY)
 	timer.timeout.connect(_check_for_update)

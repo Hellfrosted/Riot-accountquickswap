@@ -20,6 +20,7 @@ var _current_custom_bg_path: String = ""
 var _current_custom_file_label: String = ""
 var _selected_preset_index: int = 0
 var _background_textures: Array = [] # Built-in backgrounds, aligned with picker buttons.
+var _backgrounds_loaded: bool = false
 
 @onready var _backgrounds_container: Control = find_child("backgrounds", true, false) as Control
 @onready var _external_bg_scrollbar: VScrollBar = get_node_or_null("bg_select/bg_scrollbar") as VScrollBar
@@ -62,15 +63,26 @@ func _ready() -> void:
 	if _preview_card and _preview_card.has_method("set_preview_mode"):
 		_preview_card.set_preview_mode(true)
 	_setup_input_focus_styles()
-	_load_background_images()
 	_connect_signals()
 	reset_form()
 	visibility_changed.connect(_on_visibility_changed)
+	# Decoding all built-in backgrounds at startup delayed the first frame.
+	# Main calls ensure_backgrounds_loaded() when the Add view is first opened.
 
 
 func _on_visibility_changed() -> void:
 	if not visible:
 		_reset_hover_states()
+
+
+# Called by Main the first time the Add Profile view is opened.
+func ensure_backgrounds_loaded() -> void:
+	if _backgrounds_loaded:
+		return
+	_backgrounds_loaded = true
+	_load_background_images()
+	if _background_textures.size() > 0 and _background_textures[0]:
+		_select_preset_background(0, false)
 
 
 func _process(_delta: float) -> void:
@@ -362,7 +374,7 @@ func _ensure_layout_and_backgrounds() -> void:
 			_browse_button.add_theme_font_override("font", FONT_DISPLAY)
 			_browse_button.add_theme_font_size_override("font_size", 12)
 
-	# Bottom bar: error on the left (133..340), disabled game OptionButton + create_button at the end (right side: 350..725)
+	# Bottom bar: error on the left (133..340), game/patchline OptionButton + create_button at the end (right side: 350..725)
 	var creation_node := get_node_or_null("creation") as Control
 	if creation_node:
 		creation_node.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -385,14 +397,17 @@ func _ensure_layout_and_backgrounds() -> void:
 		_game_mode_option.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		_game_mode_option.offset_left = 212.0
 		_game_mode_option.offset_top = 0.0
-		_game_mode_option.offset_right = 412.0
+		_game_mode_option.offset_right = 418.0
 		_game_mode_option.offset_bottom = 44.0
 		if _game_mode_option.item_count == 0:
 			_game_mode_option.add_item("League of Legends", 0)
-			_game_mode_option.add_item("Valorant", 1)
-			_game_mode_option.add_item("Teamfight Tactics", 2)
+			_game_mode_option.add_item("League of Legends (PBE)", 1)
+			_game_mode_option.add_item("Valorant (soon)", 2)
+			_game_mode_option.add_item("Teamfight Tactics (soon)", 3)
+			_game_mode_option.set_item_disabled(2, true)
+			_game_mode_option.set_item_disabled(3, true)
 		_game_mode_option.selected = 0
-		_game_mode_option.disabled = true
+		_game_mode_option.disabled = false
 		_game_mode_option.set_meta("sfx_silent", true)
 		_game_mode_option.add_theme_font_override("font", FONT_DISPLAY)
 		_game_mode_option.add_theme_font_size_override("font_size", 13)
@@ -665,6 +680,8 @@ func _set_input_box_focused(panel: Panel, focused: bool) -> void:
 
 func reset_form() -> void:
 	_hide_error()
+	if _game_mode_option:
+		_game_mode_option.selected = 0
 	_name_input.text = ""
 	if _description_input:
 		_description_input.text = ""
@@ -807,7 +824,8 @@ func _on_create_button_pressed() -> void:
 
 	_hide_error()
 	var background_path := _resolve_background_path()
-	if not profile_manager.add_profile(profile_name, background_path, has_custom_name, description):
+	var use_pbe := _game_mode_option != null and _game_mode_option.selected == 1
+	if not profile_manager.add_profile(profile_name, background_path, has_custom_name, description, use_pbe):
 		_show_error("Failed to create profile! Check logs.")
 		return
 

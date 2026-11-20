@@ -15,6 +15,11 @@ const PROCESS_VALORANT: String = "VALORANT.exe"
 const PROCESS_LEAGUE: String = "LeagueClient.exe"
 const PROCESS_VANGUARD: String = "vgtray.exe"
 
+# League patchlines. PBE uses a separate install/config folder but the same
+# Riot Client and the same process names as live.
+const PATCHLINE_LIVE: String = "live"
+const PATCHLINE_PBE: String = "pbe"
+
 # Riot Registry Keys
 const REG_RIOT_CLIENT_PATH: String = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Client"
 const REG_VAL_PATH: String = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game valorant.live"
@@ -22,7 +27,7 @@ const REG_LOL_PATH: String = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion
 
 # Default App Settings
 const DEFAULT_AUTOSTART: bool = false
-const DEFAULT_CLOSE_TO_TRAY: bool = true
+const DEFAULT_CLOSE_TO_TRAY: bool = false
 const DEFAULT_MINIMIZE_TO_TRAY: bool = true
 const DEFAULT_LANGUAGE: String = "pt_BR"
 const DEFAULT_SYNC_GAME_SETTINGS: bool = false

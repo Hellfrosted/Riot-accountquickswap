@@ -40,9 +40,43 @@ reopens. Settings → Window size also keeps 16:9, 21:9 and 32:9 presets as quic
 shortcuts, including **3440 × 1440**, 2560 × 1080, 3840 × 1600 and 5120 × 2160.
 The interface scales from a 1280 × 720 reference size.
 
+## PBE (Public Beta Environment)
+
+PBE is supported. Pick **League of Legends (PBE)** when creating a profile, or
+toggle **Use PBE** when editing one. Existing profiles without an explicit
+choice follow the global **PBE by default** setting in Settings. PBE uses its
+own install folder, config and LCU lockfile; login sessions remain per profile.
+
+## Settings sync
+
+- **Game settings** shares League hotkeys/video/audio across profiles.
+- **Riot Client settings** shares the client's own preferences (language,
+  volume, UI). Login sessions and tokens are *never* shared.
+
+## Close to tray and updates
+
+- Closing the native window exits the app by default. Enable **Close to tray**
+  in Settings if you want the window's X button to hide the launcher instead;
+  use the tray icon's **Exit** entry to quit.
+- **Check for updates** is notification only. It never downloads or installs
+  anything; it just shows a link to the latest release. It is safe to leave on.
+
 ## Building
 
-Open the project in the Godot editor. The Catui Builder addon adds a panel at the bottom of the editor: pick the engine modules you want and press Build. The result is a lightweight Godot template used to export Riot Switcher.
+Build the Windows x64 Rust extension **before opening the project in Godot**:
+
+```powershell
+rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy
+./verified/verify.ps1 -Release
+```
+
+This checks the Verus proofs and builds both debug and release DLLs. See
+[`verified/README.md`](verified/README.md) for requirements and the exact proof
+boundary. The verified core covers directory-slot selection and a restricted
+filename-component check, not the whole application. Profile allocation has no
+GDScript fallback when the native extension is missing.
+
+Then open the project in the Godot editor. The Catui Builder addon adds a panel at the bottom of the editor: pick the engine modules you want and press Build. The result is a lightweight Godot template used to export Riot Switcher. The template must retain GDExtension support. Release exports also require the release DLL built above.
 
 ## AI Usage
 

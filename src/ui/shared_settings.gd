@@ -41,7 +41,7 @@ func _on_toggled(pressed: bool) -> void:
 	_update_dropdown_state()
 
 	var rc_loc: String = ConfigManager.get_value("RiotClientLocation", "")
-	var league_dir := LeagueSettingsSync.find_league_dir(rc_loc)
+	var league_dir := LeagueSettingsSync.find_league_dir(rc_loc, bool(ConfigManager.get_value("UsePbe", false)))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
 
 	if pressed:
@@ -78,7 +78,7 @@ func _sync_from_selected_source() -> void:
 	var source_profile_dir: String = source_info["profile_dir"]
 
 	var rc_loc: String = ConfigManager.get_value("RiotClientLocation", "")
-	var league_dir := LeagueSettingsSync.find_league_dir(rc_loc)
+	var league_dir := LeagueSettingsSync.find_league_dir(rc_loc, bool(ConfigManager.get_value("UsePbe", false)))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
 
 	var source_dir_valid := LeagueSettingsSync.has_valid_settings(source_profile_dir)

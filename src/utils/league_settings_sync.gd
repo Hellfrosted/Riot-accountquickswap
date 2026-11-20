@@ -46,6 +46,7 @@ const SCHEMA_VERSION := 2
 
 const RIOT_INSTALLS_JSON := "C:/ProgramData/Riot Games/RiotClientInstalls.json"
 const RIOT_METADATA_YAML := "C:/ProgramData/Riot Games/Metadata/league_of_legends.live/league_of_legends.live.product_settings.yaml"
+const RIOT_METADATA_YAML_PBE := "C:/ProgramData/Riot Games/Metadata/league_of_legends.pbe/league_of_legends.pbe.product_settings.yaml"
 
 const REG_KEYS: Array[String] = [
 	"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game league_of_legends.live",
@@ -53,11 +54,17 @@ const REG_KEYS: Array[String] = [
 	"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game league_of_legends.live",
 ]
 
+const REG_KEYS_PBE: Array[String] = [
+	"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game league_of_legends.pbe",
+	"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game league_of_legends.pbe",
+	"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Riot Game league_of_legends.pbe",
+]
+
 static var _io_mutex := Mutex.new()
 
-# Cached League directory path: avoids re-scanning JSON/YAML/registry on every watchdog tick.
-static var _cached_league_dir: String = ""
-static var _league_dir_cache_msec: int = -60001  # Forces a fresh lookup on first call.
+# Cached League directory paths, one per patchline, so live and PBE installs
+# never overwrite each other's cache and watchdog ticks stay cheap.
+static var _cached_league_dirs: Dictionary = {} # bool (use_pbe) -> {"path": String, "msec": int}
 const LEAGUE_DIR_CACHE_TTL_MS := 30000
 
 
@@ -548,34 +555,40 @@ static func cleanup_readonly_flags(league_config_dir: String) -> void:
 
 
 # Locates the League of Legends install directory using multiple robust sources.
-static func find_league_dir(riot_client_location: String = "") -> String:
-	# Return cached path if it is still valid and the directory still exists.
+# use_pbe selects the PBE install (separate folder, config and LCU lockfile).
+static func find_league_dir(riot_client_location: String = "", use_pbe: bool = false) -> String:
 	var now_ms := Time.get_ticks_msec()
-	if not _cached_league_dir.is_empty() \
-			and (now_ms - _league_dir_cache_msec) < LEAGUE_DIR_CACHE_TTL_MS \
-			and DirAccess.dir_exists_absolute(_cached_league_dir):
-		return _cached_league_dir
+	var entry: Dictionary = _cached_league_dirs.get(use_pbe, {})
+	var cached_path: String = entry.get("path", "")
+	if not cached_path.is_empty() \
+			and (now_ms - int(entry.get("msec", 0))) < LEAGUE_DIR_CACHE_TTL_MS \
+			and DirAccess.dir_exists_absolute(cached_path):
+		return cached_path
 
-	var found := _find_league_dir_uncached(riot_client_location)
-	_cached_league_dir = found
-	_league_dir_cache_msec = now_ms
+	var found := _find_league_dir_uncached(riot_client_location, use_pbe)
+	_cached_league_dirs[use_pbe] = {"path": found, "msec": now_ms}
 	return found
 
 
+# Clears both patchline caches (useful after a reinstall or a location change).
+static func clear_league_dir_cache() -> void:
+	_cached_league_dirs.clear()
+
+
 # Internal: performs the full multi-source scan without touching the cache.
-static func _find_league_dir_uncached(riot_client_location: String = "") -> String:
+static func _find_league_dir_uncached(riot_client_location: String = "", use_pbe: bool = false) -> String:
 	# 1.
-	var from_installs := _league_dir_from_installs_json()
+	var from_installs := _league_dir_from_installs_json(use_pbe)
 	if not from_installs.is_empty():
 		return from_installs
 
 	# 2.
-	var from_metadata := _league_dir_from_metadata_yaml()
+	var from_metadata := _league_dir_from_metadata_yaml(use_pbe)
 	if not from_metadata.is_empty():
 		return from_metadata
 
 	# 3.
-	var from_registry := _league_dir_from_registry()
+	var from_registry := _league_dir_from_registry(use_pbe)
 	if not from_registry.is_empty():
 		return from_registry
 
@@ -583,23 +596,26 @@ static func _find_league_dir_uncached(riot_client_location: String = "") -> Stri
 	var rc_loc := riot_client_location
 	if rc_loc.is_empty():
 		rc_loc = ConfigManager.get_value("RiotClientLocation", "")
+	var folder_names := ["League of Legends (PBE)", "League of Legends PBE"] if use_pbe else ["League of Legends"]
 	if not rc_loc.is_empty():
-		var sibling := rc_loc.get_base_dir().path_join("League of Legends")
-		if DirAccess.dir_exists_absolute(sibling):
-			return sibling
+		for folder in folder_names:
+			var sibling := rc_loc.get_base_dir().path_join(folder)
+			if DirAccess.dir_exists_absolute(sibling):
+				return sibling
 
 	# 5.
-	for drive: String in ["D:", "C:", "E:", "F:", "G:"]:
-		var candidate: String = drive + "/Riot Games/League of Legends"
-		if DirAccess.dir_exists_absolute(candidate):
-			return candidate
+	for drive: String in ["C:", "D:", "E:", "F:", "G:"]:
+		for folder in folder_names:
+			var candidate: String = drive + "/Riot Games/" + folder
+			if DirAccess.dir_exists_absolute(candidate):
+				return candidate
 
 	return ""
 
 
 
 
-static func _league_dir_from_installs_json() -> String:
+static func _league_dir_from_installs_json(use_pbe: bool = false) -> String:
 	if not FileAccess.file_exists(RIOT_INSTALLS_JSON):
 		return ""
 	var json_str := FileAccess.get_file_as_string(RIOT_INSTALLS_JSON)
@@ -613,15 +629,24 @@ static func _league_dir_from_installs_json() -> String:
 	if associated is Dictionary:
 		for path_key in associated.keys():
 			var p_str := str(path_key).trim_suffix("/").trim_suffix("\\")
-			if p_str.to_lower().ends_with("league of legends") and DirAccess.dir_exists_absolute(p_str):
+			var normalized := p_str.replace("\\", "/").to_lower()
+			# Real installs use both "League of Legends PBE" and
+			# "League of Legends (PBE)"; TFT PBE has no "league of legends".
+			var is_pbe_path := normalized.contains("pbe")
+			if is_pbe_path != use_pbe:
+				continue
+			if not normalized.get_file().contains("league of legends"):
+				continue
+			if DirAccess.dir_exists_absolute(p_str):
 				return p_str
 	return ""
 
 
-static func _league_dir_from_metadata_yaml() -> String:
-	if not FileAccess.file_exists(RIOT_METADATA_YAML):
+static func _league_dir_from_metadata_yaml(use_pbe: bool = false) -> String:
+	var metadata_path := RIOT_METADATA_YAML_PBE if use_pbe else RIOT_METADATA_YAML
+	if not FileAccess.file_exists(metadata_path):
 		return ""
-	var f := FileAccess.open(RIOT_METADATA_YAML, FileAccess.READ)
+	var f := FileAccess.open(metadata_path, FileAccess.READ)
 	if not f:
 		return ""
 	while not f.eof_reached():
@@ -635,8 +660,9 @@ static func _league_dir_from_metadata_yaml() -> String:
 	return ""
 
 
-static func _league_dir_from_registry() -> String:
-	for reg_key in REG_KEYS:
+static func _league_dir_from_registry(use_pbe: bool = false) -> String:
+	var keys := REG_KEYS_PBE if use_pbe else REG_KEYS
+	for reg_key in keys:
 		var output: Array = []
 		var exit_code := OS.execute("reg", ["query", reg_key, "/v", "InstallLocation"], output, true, false)
 		if exit_code == 0:
