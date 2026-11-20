@@ -1,10 +1,20 @@
-# 2026-11-20: Document accessible settings, window close behavior, and verification policy.
+# 2026-11-20: Document Git LFS asset storage and custom builder preset policy.
 
 - `sgconfig.yml` loads rule files from `rules/`.
 - The Zed ast-grep extension does not register GDScript. Do not expect `.gd`
   diagnostics from it or add a custom native parser as a workaround.
 - Add rules only for languages registered by the extension and supported by the
   installed ast-grep CLI.
+
+## Repository assets and build presets
+
+- Git LFS tracks binary images (`png`, `webp`, `gif`, `ico`), fonts (`otf`, `ttf`),
+  audio (`ogg`, `wav`), and vendored addon DLLs through `.gitattributes`.
+  Run `git lfs pull` before Godot import on a new or existing clone.
+- Keep SVGs, scenes, resources, scripts, and import sidecars in regular Git.
+  Build outputs remain ignored; do not add generated DLLs or executables to LFS.
+- `addons/catui-builder/custom_presets.json` has no project custom presets.
+  Do not restore obsolete presets without validating their module selections.
 
 ## Interface and validation
 

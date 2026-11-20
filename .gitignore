@@ -44,3 +44,4 @@ __pycache__/
 
 # Export presets (contains absolute paths)
 export_presets.cfg
+.rules

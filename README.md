@@ -63,6 +63,15 @@ own install folder, config and LCU lockfile; login sessions remain per profile.
 
 ## Building
 
+Install [Git LFS](https://git-lfs.com/) before cloning this repository. Images,
+fonts, audio, and vendored addon DLLs are stored in LFS. For an existing clone,
+run these commands before opening Godot:
+
+```powershell
+git lfs install
+git lfs pull
+```
+
 Build the Windows x64 Rust extension **before opening the project in Godot**:
 
 ```powershell
