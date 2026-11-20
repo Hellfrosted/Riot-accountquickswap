@@ -158,7 +158,7 @@ func get_slot_position(index: int) -> Vector2:
 	var cols := get_columns_count()
 	var pitch := get_pitch()
 	var col := index % cols
-	var row := index / cols
+	var row := int(float(index) / cols)
 	return Vector2(col * pitch.x, row * pitch.y)
 
 
@@ -853,9 +853,9 @@ func _diff_signature_files(old_sig: Dictionary, new_sig: Dictionary) -> PackedSt
 		seen[key] = true
 	var names: Array = seen.keys()
 	names.sort()
-	for name in names:
-		if str(old_sig.get(name, "")) != str(new_sig.get(name, "")):
-			changed.append(str(name))
+	for filename in names:
+		if str(old_sig.get(filename, "")) != str(new_sig.get(filename, "")):
+			changed.append(str(filename))
 	return changed
 
 
@@ -920,7 +920,7 @@ func _restore_shared_game_settings(next_profile: String = "") -> void:
 		var next_dir_name := next_p_dir.get_file()
 
 		var is_source_profile: bool = bool(source_info.get("is_valid", false)) and next_dir_name == String(source_info.get("directory_name", ""))
-		var enforce_readonly: bool = not is_source_profile
+
 
 		if is_source_profile:
 			# For the Source Profile: deploy master snapshot and ensure read-write for live editing

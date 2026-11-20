@@ -47,7 +47,7 @@ var _upload_bar_bg: Panel = null
 var _upload_file_hint: Label = null
 var _patchline_toggle: CheckButton = null
 var _cascade_tweens: Array[Tween] = []
-var _preview_pulse_tween: Tween = null
+
 
 
 const TOTAL_PRESET_BACKGROUNDS := 20
@@ -289,14 +289,7 @@ func _ensure_layout_and_backgrounds() -> void:
 		_upload_bar_bg.offset_bottom = 54.0
 		_upload_bar_bg.custom_minimum_size = Vector2(592.0, 54.0)
 		_upload_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var bar_style := _create_hextech_fancy_box(
-			Color(0.0039, 0.0392, 0.0745, 0.95),
-			COLOR_BORDER_IDLE,
-			6, 10, 0, 10,
-			-7.0, 0.0, 0.0, 0.0,
-			true,
-			2, 1
-		)
+
 
 		var icon_node := upload_node.get_node_or_null("icon") as TextureRect
 		if not icon_node:
@@ -532,7 +525,7 @@ func _ensure_layout_and_backgrounds() -> void:
 		if not card:
 			continue
 		var col := i % 4
-		var row := int(i / 4)
+		var row := int(i / 4.0)
 		var x := pad_x + col * (card_w + gap_x)
 		var y := pad_top + row * (card_h + gap_y)
 		card.offset_left = x
@@ -547,23 +540,7 @@ func _ensure_layout_and_backgrounds() -> void:
 			# The image is the normal state; the scene's hover StyleBox supplies
 			# only the highlight, so the button must not paint a gray fill over it.
 			btn.flat = true
-			var btn_frame := _create_hextech_fancy_box(
-				Color(0, 0, 0, 0),
-				COLOR_BORDER_IDLE,
-				5, 5, 5, 5,
-				0.0, 0.0, 0.0, 0.0,
-				false,
-				1, 1
-			)
-			btn_frame.draw_center = false
-			var btn_hov_frame := _create_hextech_fancy_box(
-				Color(0.7843, 0.6667, 0.4314, 0.04),
-				COLOR_BORDER_HOVER,
-				5, 5, 5, 5,
-				0.0, 0.0, 0.0, 0.0,
-				false,
-				1, 1
-			)
+
 		var tex_rect := card.get_node_or_null("TextureRect") as TextureRect
 		if tex_rect:
 			tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -662,7 +639,7 @@ func _setup_input_focus_styles() -> void:
 		_description_input.focus_exited.connect(func(): _set_input_box_focused(_desc_input_bg, false))
 
 
-func _set_input_box_focused(panel: Panel, focused: bool) -> void:
+func _set_input_box_focused(_panel: Panel, _focused: bool) -> void:
 	# Focus colors are authored through the LineEdit focus StyleBox in the scene.
 	return
 
@@ -746,7 +723,7 @@ func _on_upload_bar_gui_input(event: InputEvent) -> void:
 		_on_browse_button_pressed()
 
 
-func _on_upload_bar_hover(hovered: bool) -> void:
+func _on_upload_bar_hover(_hovered: bool) -> void:
 	# Upload hover/selected colors are authored by the scene/theme.
 	return
 
