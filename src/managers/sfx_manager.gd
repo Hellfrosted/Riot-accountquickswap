@@ -40,11 +40,13 @@ static var instance: SfxManager = null
 var _players: Dictionary = {}
 var _base_pitch: Dictionary = {}
 var _last_hover_msec: int = 0
+var _enabled: bool = true
 
 
 func _ready() -> void:
 	instance = self
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_enabled = bool(ConfigManager.get_value("AppAudioEnabled", true))
 	_cache_players()
 
 	if Engine.is_editor_hint():
@@ -78,6 +80,18 @@ func _cache_players() -> void:
 static func play(id: StringName, detune: float = BASE_DETUNE) -> void:
 	if instance:
 		instance._play(id, detune)
+
+
+static func set_enabled(enabled: bool) -> void:
+	if instance:
+		instance._set_enabled(enabled)
+
+
+func _set_enabled(enabled: bool) -> void:
+	_enabled = enabled
+	if not _enabled:
+		for player: AudioStreamPlayer in _players.values():
+			player.stop()
 
 
 static func click() -> void:
@@ -117,6 +131,8 @@ static func error() -> void:
 
 
 func _play(id: StringName, detune: float) -> void:
+	if not _enabled:
+		return
 	var role: StringName = id if _players.has(id) else FALLBACK_ROLE
 	var player: AudioStreamPlayer = _players.get(role)
 	if not player or not player.stream:

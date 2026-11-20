@@ -10,6 +10,7 @@ var _cascade_tweens: Array[Tween] = []
 
 
 func _ready() -> void:
+	_ensure_app_audio_card()
 	_reorder_cards()
 	var title_lbl: Label = _title_label if _title_label else get_node_or_null("Label") as Label
 	if title_lbl:
@@ -28,6 +29,57 @@ func _ready() -> void:
 		main_div.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		main_div.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	# Colors and StyleBoxes remain authored in the scene.
+
+
+func _ensure_app_audio_card() -> void:
+	if not _container or _container.get_node_or_null("AppAudio"):
+		return
+	var card := Control.new()
+	card.name = "AppAudio"
+	card.custom_minimum_size = Vector2(0, 68)
+	var panel := Panel.new()
+	panel.name = "Panel"
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	card.add_child(panel)
+
+	var title := Label.new()
+	title.name = "Label"
+	title.text = "App audio"
+	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	title.offset_left = 14.0
+	title.offset_top = 8.0
+	title.offset_right = 380.0
+	title.offset_bottom = 30.0
+	title.add_theme_font_size_override("font_size", 15)
+	panel.add_child(title)
+
+	var hint := Label.new()
+	hint.name = "Label2"
+	hint.text = "Enable or disable interface sound effects."
+	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	hint.offset_left = 14.0
+	hint.offset_top = 32.0
+	hint.offset_right = 400.0
+	hint.offset_bottom = 58.0
+	hint.add_theme_font_size_override("font_size", 11)
+	panel.add_child(hint)
+
+	var check := CheckButton.new()
+	check.name = "CheckButton"
+	check.button_pressed = bool(ConfigManager.get_value("AppAudioEnabled", true))
+	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	check.offset_left = -150.0
+	check.offset_top = 12.0
+	check.offset_right = -14.0
+	check.offset_bottom = 44.0
+	check.toggled.connect(func(enabled: bool) -> void:
+		if ConfigManager.set_value_and_save("AppAudioEnabled", enabled):
+			SfxManager.set_enabled(enabled)
+		else:
+			printerr("Settings: Failed to save 'AppAudioEnabled'.")
+	)
+	panel.add_child(check)
+	_container.add_child(card)
 
 
 func _reorder_cards() -> void:
