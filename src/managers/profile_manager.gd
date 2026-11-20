@@ -283,6 +283,10 @@ func reorder_profiles(ordered_names: Array) -> bool:
 	for remaining_profile in name_to_profile.values():
 		new_profiles.append(remaining_profile)
 
+	if new_profiles == _profiles:
+		_profiles_lock.unlock()
+		return true
+
 	_profiles = new_profiles
 	if not _save_profiles_file():
 		_profiles = old_profiles

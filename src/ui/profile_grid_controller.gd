@@ -178,12 +178,14 @@ func _populate_profile_buttons() -> void:
 	_active_button = null
 
 	var profiles: Array = profile_manager.get_profiles()
+	# Scope sharing to this rebuild so edited/replaced user images are reloaded.
+	var backgrounds: Dictionary = {}
 	var running_still_exists := _running_profile_name.is_empty()
 	for i in range(profiles.size()):
 		var profile_data: Dictionary = profiles[i]
 		if profile_data.get("profile_name") == _running_profile_name:
 			running_still_exists = true
-		_create_profile_button(profile_data, i)
+		_create_profile_button(profile_data, i, backgrounds)
 
 	# Safety net: the profile backing the running state was removed.
 	if not running_still_exists:
@@ -193,7 +195,7 @@ func _populate_profile_buttons() -> void:
 		call_deferred("play_cascade_entrance")
 
 
-func _create_profile_button(profile_data: Dictionary, slot_index: int) -> void:
+func _create_profile_button(profile_data: Dictionary, slot_index: int, backgrounds: Dictionary) -> void:
 	var button: Control = PROFILE_BUTTON_SCENE.instantiate()
 	button.profile_data = profile_data
 	button.name = "profile_" + profile_data.get("directory_name", "unknown")
@@ -208,7 +210,10 @@ func _create_profile_button(profile_data: Dictionary, slot_index: int) -> void:
 
 	var background := button.get_node_or_null("card/Panel/profile_bg")
 	if background:
-		background.texture = _load_texture(profile_data.get("custom_background_image", ""))
+		var background_path: String = profile_data.get("custom_background_image", "")
+		if not backgrounds.has(background_path):
+			backgrounds[background_path] = _load_texture(background_path)
+		background.texture = backgrounds[background_path]
 
 	var progress_bar := button.get_node_or_null("card/Panel/ProgressBar")
 	if progress_bar:
@@ -774,6 +779,16 @@ func _on_settings_watchdog_tick() -> void:
 	if not source_info["is_valid"]:
 		return
 
+	var p_dir := ""
+	if profile_manager and profile_manager.has_method("get_profile_dir"):
+		p_dir = profile_manager.get_profile_dir(_running_profile_name)
+	var is_source_running: bool = p_dir.get_file() == String(source_info.get("directory_name", ""))
+
+	# Secondary profiles never publish settings; avoid discovery, JSON reads and
+	# hashing their live files on every UI-thread timer tick.
+	if not is_source_running:
+		return
+
 	var live_config_dir := _live_league_config_dir()
 	if live_config_dir.is_empty() or not LeagueSettingsSync.has_valid_settings(live_config_dir):
 		return
@@ -785,14 +800,6 @@ func _on_settings_watchdog_tick() -> void:
 	# First observation after (re)start: baseline silently, no false positives.
 	if _watchdog_baseline.is_empty():
 		_watchdog_baseline = sig
-		return
-
-	var p_dir := ""
-	if profile_manager and profile_manager.has_method("get_profile_dir"):
-		p_dir = profile_manager.get_profile_dir(_running_profile_name)
-	var is_source_running: bool = p_dir.get_file() == String(source_info.get("directory_name", ""))
-
-	if not is_source_running:
 		return
 
 	if sig == _watchdog_baseline:

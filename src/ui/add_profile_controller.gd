@@ -45,7 +45,7 @@ var _backgrounds_loaded: bool = false
 
 var _upload_bar_bg: Panel = null
 var _upload_file_hint: Label = null
-var _game_mode_option: OptionButton = null
+var _patchline_toggle: CheckButton = null
 var _cascade_tweens: Array[Tween] = []
 var _preview_pulse_tween: Tween = null
 
@@ -84,12 +84,6 @@ func ensure_backgrounds_loaded() -> void:
 	if _background_textures.size() > 0 and _background_textures[0]:
 		_select_preset_background(0, false)
 
-
-func _process(_delta: float) -> void:
-	if _external_bg_scrollbar and _backgrounds_container:
-		var scroll := _backgrounds_container.get_parent() as ScrollContainer
-		if scroll:
-			_sync_external_scrollbar(scroll)
 
 
 func _reset_hover_states() -> void:
@@ -389,28 +383,21 @@ func _ensure_layout_and_backgrounds() -> void:
 		if duplicate_language:
 			duplicate_language.queue_free()
 
-		_game_mode_option = creation_node.get_node_or_null("game_mode_option") as OptionButton
-		if not _game_mode_option:
-			_game_mode_option = OptionButton.new()
-			_game_mode_option.name = "game_mode_option"
-			creation_node.add_child(_game_mode_option)
-		_game_mode_option.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		_game_mode_option.offset_left = 212.0
-		_game_mode_option.offset_top = 0.0
-		_game_mode_option.offset_right = 418.0
-		_game_mode_option.offset_bottom = 44.0
-		if _game_mode_option.item_count == 0:
-			_game_mode_option.add_item("League of Legends", 0)
-			_game_mode_option.add_item("League of Legends (PBE)", 1)
-			_game_mode_option.add_item("Valorant (soon)", 2)
-			_game_mode_option.add_item("Teamfight Tactics (soon)", 3)
-			_game_mode_option.set_item_disabled(2, true)
-			_game_mode_option.set_item_disabled(3, true)
-		_game_mode_option.selected = 0
-		_game_mode_option.disabled = false
-		_game_mode_option.set_meta("sfx_silent", true)
-		_game_mode_option.add_theme_font_override("font", FONT_DISPLAY)
-		_game_mode_option.add_theme_font_size_override("font_size", 13)
+		var old_game_option := creation_node.get_node_or_null("game_mode_option")
+		if old_game_option:
+			old_game_option.queue_free()
+		_patchline_toggle = CheckButton.new()
+		_patchline_toggle.name = "PatchlineToggle"
+		_patchline_toggle.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_patchline_toggle.offset_left = 212.0
+		_patchline_toggle.offset_top = 0.0
+		_patchline_toggle.offset_right = 418.0
+		_patchline_toggle.offset_bottom = 44.0
+		_patchline_toggle.tooltip_text = "Choose Live or PBE for this account."
+		_patchline_toggle.toggled.connect(_on_patchline_toggled)
+		creation_node.add_child(_patchline_toggle)
+		_patchline_toggle.add_theme_font_override("font", FONT_DISPLAY)
+		_patchline_toggle.add_theme_font_size_override("font_size", 16)
 		var opt_dis := _create_hextech_fancy_box(
 			Color(0.0039, 0.0392, 0.0745, 0.7),
 			Color(0.4706, 0.3529, 0.1569, 0.45),
@@ -475,6 +462,10 @@ func _ensure_layout_and_backgrounds() -> void:
 	if internal_scrollbar:
 		internal_scrollbar.visible = true
 		internal_scrollbar.modulate.a = 0.0
+		internal_scrollbar.changed.connect(_sync_external_scrollbar.bind(scroll))
+		internal_scrollbar.value_changed.connect(func(_value: float) -> void:
+			_sync_external_scrollbar(scroll)
+		)
 	if not _external_bg_scrollbar:
 		_external_bg_scrollbar = bg_select.get_node_or_null("bg_scrollbar") as VScrollBar
 	if _external_bg_scrollbar and not _external_bg_scrollbar.value_changed.is_connected(_on_external_scroll_changed):
@@ -582,9 +573,7 @@ func _ensure_layout_and_backgrounds() -> void:
 			tex_rect.offset_bottom = 0.0
 			tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-			var img_path := "res://assets/backgrounds/profiles_bg/%d.webp" % (i + 1)
-			if ResourceLoader.exists(img_path):
-				tex_rect.texture = load(img_path)
+			# Populate textures when the Add view first opens, not during startup.
 
 
 func _create_hextech_fancy_box(
@@ -678,10 +667,15 @@ func _set_input_box_focused(panel: Panel, focused: bool) -> void:
 	return
 
 
+func _on_patchline_toggled(use_pbe: bool) -> void:
+	_patchline_toggle.text = "PBE" if use_pbe else "Live"
+
+
 func reset_form() -> void:
 	_hide_error()
-	if _game_mode_option:
-		_game_mode_option.selected = 0
+	if _patchline_toggle:
+		_patchline_toggle.set_pressed_no_signal(bool(ConfigManager.get_value("UsePbe", false)))
+		_on_patchline_toggled(_patchline_toggle.button_pressed)
 	_name_input.text = ""
 	if _description_input:
 		_description_input.text = ""
@@ -709,7 +703,11 @@ func _load_background_images() -> void:
 		index += 1
 		var image_path := "res://assets/backgrounds/profiles_bg/%d.webp" % index
 		if ResourceLoader.exists(image_path):
-			_background_textures.append(load(image_path))
+			var texture := load(image_path) as Texture2D
+			_background_textures.append(texture)
+			var preview := child.get_node_or_null("TextureRect") as TextureRect
+			if preview:
+				preview.texture = texture
 		else:
 			printerr("AddProfile: Built-in background not found: ", image_path)
 			_background_textures.append(null)
@@ -824,7 +822,7 @@ func _on_create_button_pressed() -> void:
 
 	_hide_error()
 	var background_path := _resolve_background_path()
-	var use_pbe := _game_mode_option != null and _game_mode_option.selected == 1
+	var use_pbe := _patchline_toggle != null and _patchline_toggle.button_pressed
 	if not profile_manager.add_profile(profile_name, background_path, has_custom_name, description, use_pbe):
 		_show_error("Failed to create profile! Check logs.")
 		return

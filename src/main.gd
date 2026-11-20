@@ -18,6 +18,9 @@ var _home_title_tween: Tween = null
 var _accent_color_sources: Dictionary = {}
 var _accent_style_sources: Dictionary = {}
 var _accent_modulate_sources: Dictionary = {}
+var _applied_text_scale := -1.0
+var _applied_accent := ""
+var _applied_ui_style := ""
 var _window_geometry_save_timer: Timer
 
 const ACCENT_PRESETS := {
@@ -42,6 +45,7 @@ func _ready() -> void:
 	AppPaths.migrate_legacy_data()
 	# We handle NOTIFICATION_WM_CLOSE_REQUEST ourselves (minimize to tray).
 	get_tree().auto_accept_quit = false
+	get_window().close_requested.connect(close_to_tray_or_quit)
 
 	if boot_screen and boot_screen.has_method("set_config_manager"):
 		boot_screen.set_config_manager(ConfigManager)
@@ -140,9 +144,10 @@ func _setup_export_safe_theme_dropdowns() -> void:
 		grid = settings_menu.get_node_or_null("GridContainer") if settings_menu else null
 	var accent_option: OptionButton = null
 	var theme_option: OptionButton = null
-	if grid:
-		accent_option = grid.get_node_or_null("cleanlogs/Panel/OptionButton") as OptionButton
-		theme_option = grid.get_node_or_null("cleanlogs/Panel/UIOptionButton") as OptionButton
+	var theme_card := grid.get_node_or_null("cleanlogs") if grid else null
+	if theme_card:
+		accent_option = theme_card.find_child("OptionButton", true, false) as OptionButton
+		theme_option = theme_card.find_child("UIOptionButton", true, false) as OptionButton
 	if not accent_option or not theme_option:
 		return
 	var accent_keys := ["white", "gold", "red", "blue", "green", "violet", "cyan", "orange", "pink", "gray"]
@@ -275,9 +280,7 @@ func _setup_window_icon() -> void:
 
 func _notification(what: int) -> void:
 	match what:
-		NOTIFICATION_WM_CLOSE_REQUEST:
-			_save_window_geometry()
-			close_to_tray_or_quit()
+
 		NOTIFICATION_APPLICATION_FOCUS_OUT:
 			Engine.max_fps = 5
 		NOTIFICATION_APPLICATION_FOCUS_IN:
@@ -286,7 +289,11 @@ func _notification(what: int) -> void:
 
 
 func _on_configs_updated(new_config_data: Dictionary) -> void:
-	_apply_accent(String(new_config_data.get("AccentColor", "white")))
+	var accent := String(new_config_data.get("AccentColor", "white"))
+	var ui_style := String(new_config_data.get("UIStyle", "clean"))
+	if accent != _applied_accent or ui_style != _applied_ui_style:
+		_apply_accent(accent)
+	_apply_text_scale(new_config_data.get("TextScale", 1.0))
 	var new_location: String = new_config_data.get("RiotClientLocation", "")
 	if new_location.is_empty():
 		var default_path := "C:/Riot Games/Riot Client"
@@ -306,8 +313,38 @@ func _on_configs_updated(new_config_data: Dictionary) -> void:
 		add_menu.set_warning_visibility(new_config_data.get("warning_shown", true))
 
 
+func _apply_text_scale(value: Variant) -> void:
+	var factor := 1.0
+	if value is float or value is int:
+		var requested := float(value)
+		if is_finite(requested):
+			factor = clampf(requested, 1.0, 1.5)
+	if is_equal_approx(factor, _applied_text_scale):
+		return
+	_applied_text_scale = factor
+	_scale_control_fonts(self, factor)
+
+
+func _scale_control_fonts(node: Node, factor: float) -> void:
+	if node is Control:
+		var control := node as Control
+		var sizes: Array[StringName] = [&"font_size"]
+		if control is RichTextLabel:
+			sizes = [&"normal_font_size", &"bold_font_size", &"italics_font_size", &"bold_italics_font_size", &"mono_font_size"]
+		for size_name in sizes:
+			var key := StringName("text_scale_base_" + String(size_name))
+			if not control.has_meta(key):
+				control.set_meta(key, control.get_theme_font_size(size_name))
+			control.add_theme_font_size_override(size_name, roundi(float(control.get_meta(key)) * factor))
+		if control is OptionButton:
+			_scale_control_fonts((control as OptionButton).get_popup(), factor)
+	for child in node.get_children():
+		_scale_control_fonts(child, factor)
+
+
 func _on_profiles_updated(_profiles: Dictionary) -> void:
 	_apply_accent(String(ConfigManager.get_value("AccentColor", "white")))
+	_scale_control_fonts(self, maxf(1.0, _applied_text_scale))
 
 
 const COLOR_LEFTBAR_BG := Color(0.07058824, 0.07058824, 0.07058824, 1.0)
@@ -379,6 +416,8 @@ func _ensure_lcu_window_borders(is_league: bool) -> void:
 
 
 func _apply_accent(preset: String) -> void:
+	_applied_accent = preset
+	_applied_ui_style = String(ConfigManager.get_value("UIStyle", "clean"))
 	var ui_style := String(ConfigManager.get_value("UIStyle", "clean")).to_lower()
 	var is_clean: bool = (ui_style == "clean")
 	var is_league: bool = (ui_style == "league_client")
@@ -1080,8 +1119,8 @@ func save_session_and_quit() -> void:
 	get_tree().quit()
 
 
-# Closing the window hides it to the tray by default (the tray icon's Exit
-# entry still quits). Users who prefer a real exit can turn it off in Settings.
+# Godot's main window cannot be hidden. Minimize on close when requested;
+# the tray icon's Exit entry and disabling this setting both perform a real exit.
 func close_to_tray_or_quit() -> void:
 	_save_window_geometry()
 	if bool(ConfigManager.get_value("CloseToTray", Constants.DEFAULT_CLOSE_TO_TRAY)):
@@ -1090,15 +1129,16 @@ func close_to_tray_or_quit() -> void:
 		save_session_and_quit()
 
 
-# Closing the window hides it to the tray; the running session is saved so the account state is never lost.
+# Preserve the session before minimizing the main window.
 func _hide_to_tray() -> void:
 	if profile_grid and is_instance_valid(profile_grid):
 		profile_grid.save_running_session()
-	get_window().visible = false
+	get_window().mode = Window.MODE_MINIMIZED
 
 
 func _on_tray_show_window_requested() -> void:
-	get_window().visible = true
+	if get_window().mode == Window.MODE_MINIMIZED:
+		get_window().mode = Window.MODE_WINDOWED
 	DisplayServer.window_move_to_foreground()
 
 

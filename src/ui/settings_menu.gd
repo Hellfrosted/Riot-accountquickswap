@@ -3,6 +3,12 @@ extends Control
 
 # Settings view controller.
 
+const CARD_WIDTH := 480.0
+const CARD_HEIGHT := 120.0
+const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
+const FONT_BODY: FontFile = preload("res://assets/fonts/Spiegel-Regular.otf")
+const TEXT_SCALES: Array[float] = [1.0, 1.15, 1.25, 1.5]
+
 @onready var _title_label: Label = $Label if has_node("Label") else null
 @onready var _container: Container = $GridContainer if has_node("GridContainer") else ($VBoxContainer if has_node("VBoxContainer") else null)
 
@@ -16,7 +22,14 @@ func _ready() -> void:
 	_ensure_close_to_tray_card()
 	_ensure_update_card()
 	_ensure_app_audio_card()
+	_ensure_text_scale_card()
 	_reorder_cards()
+	_layout_cards()
+	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
+	if scroll:
+		scroll.resized.connect(_update_grid_columns)
+		scroll.get_v_scroll_bar().visibility_changed.connect(_update_grid_columns)
+	_update_grid_columns.call_deferred()
 	var title_lbl: Label = _title_label if _title_label else get_node_or_null("Label") as Label
 	if title_lbl:
 		title_lbl.offset_left = 133.0
@@ -62,6 +75,7 @@ func _ensure_scrollable_grid() -> void:
 	grid.offset_right = 0.0
 	grid.offset_bottom = 0.0
 	grid.size_flags_vertical = Control.SIZE_FILL
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 # Global fallback for profiles that have no explicit patchline choice.
@@ -167,8 +181,8 @@ func _ensure_riot_client_sync_card() -> void:
 	_container.add_child(card)
 
 
-# Close button hides the launcher to the tray by default; turn this off to
-# quit the app completely instead. The tray icon's Exit entry always quits.
+# Keep the existing config key for saved preferences; the supported main-window
+# action is minimization, not hiding. The tray icon's Exit entry always quits.
 func _ensure_close_to_tray_card() -> void:
 	if not _container or _container.get_node_or_null("CloseToTray"):
 		return
@@ -182,7 +196,7 @@ func _ensure_close_to_tray_card() -> void:
 
 	var title := Label.new()
 	title.name = "Label"
-	title.text = "Close to tray"
+	title.text = "Minimize on close"
 	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	title.offset_left = 14.0
 	title.offset_top = 8.0
@@ -193,7 +207,7 @@ func _ensure_close_to_tray_card() -> void:
 
 	var hint := Label.new()
 	hint.name = "Label2"
-	hint.text = "When enabled, closing the window hides the launcher to the tray."
+	hint.text = "Keep the launcher running when closing its window. Turn off to exit instead."
 	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	hint.offset_left = 14.0
 	hint.offset_top = 32.0
@@ -318,10 +332,135 @@ func _ensure_update_card() -> void:
 	_container.add_child(card)
 
 
+func _ensure_text_scale_card() -> void:
+	if not _container or _container.has_node("TextScale"):
+		return
+	var card := Control.new()
+	card.name = "TextScale"
+	var panel := Panel.new()
+	panel.name = "Panel"
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	card.add_child(panel)
+	var title := Label.new()
+	title.name = "Label"
+	title.text = "Text size"
+	panel.add_child(title)
+	var hint := Label.new()
+	hint.name = "Label2"
+	hint.text = "Adjust text size throughout the application."
+	panel.add_child(hint)
+	var option := OptionButton.new()
+	option.name = "OptionButton"
+	var saved_value: Variant = ConfigManager.get_value("TextScale", 1.0)
+	var saved_scale := 1.0
+	if saved_value is int or saved_value is float:
+		saved_scale = float(saved_value)
+	for index in range(TEXT_SCALES.size()):
+		option.add_item(["100%", "115%", "125%", "150%"][index])
+		if is_equal_approx(saved_scale, TEXT_SCALES[index]):
+			option.select(index)
+	option.item_selected.connect(func(index: int) -> void:
+		ConfigManager.set_value_and_save("TextScale", TEXT_SCALES[index])
+	)
+	var source := _container.get_node_or_null("resolution/Panel/OptionButton") as OptionButton
+	if source:
+		for style_name in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			option.add_theme_stylebox_override(style_name, source.get_theme_stylebox(style_name))
+	panel.add_child(option)
+	_container.add_child(card)
+
+
+func _layout_cards() -> void:
+	if not _container:
+		return
+	var source := _container.get_node_or_null("syncsettings/Panel") as Panel
+	if not source:
+		return
+	var panel_style := source.get_theme_stylebox("panel")
+	var title_color := (source.get_node("Label") as Label).get_theme_color("font_color")
+	var hint_color := (source.get_node("Label2") as Label).get_theme_color("font_color")
+	# Child controllers have completed _ready and cached their original controls.
+	for child in _container.get_children():
+		var card := child as Control
+		if not card:
+			continue
+		var panel := card.get_node_or_null("Panel") as Panel
+		if not panel:
+			continue
+		var controls := panel.get_children()
+		panel.add_theme_stylebox_override("panel", panel_style)
+		card.custom_minimum_size = Vector2(0, CARD_HEIGHT)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var margin := MarginContainer.new()
+		margin.name = "CardContent"
+		panel.add_child(margin)
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		for side in ["left", "right"]:
+			margin.add_theme_constant_override("margin_" + side, 16)
+		for side in ["top", "bottom"]:
+			margin.add_theme_constant_override("margin_" + side, 12)
+		var content := VBoxContainer.new()
+		content.add_theme_constant_override("separation", 4)
+		margin.add_child(content)
+		var actions := HFlowContainer.new()
+		actions.name = "Actions"
+		actions.add_theme_constant_override("h_separation", 12)
+		actions.add_theme_constant_override("v_separation", 4)
+		content.add_child(actions)
+		for control in controls:
+			if not control is Control:
+				continue
+			control.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+			control.custom_minimum_size = Vector2.ZERO
+			if control is Label:
+				var is_title: bool = control.name == "Label"
+				control.add_theme_font_override("font", FONT_DISPLAY if is_title else FONT_BODY)
+				control.add_theme_font_size_override("font_size", 20 if is_title else 13)
+				if control.name != "status_label":
+					control.add_theme_color_override("font_color", title_color if is_title else hint_color)
+				control.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				control.reparent(content, false)
+				if is_title:
+					content.move_child(control, 0)
+			else:
+				if control is OptionButton:
+					control.fit_to_longest_item = false
+					control.clip_text = true
+					control.custom_minimum_size.x = 180.0
+					control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				control.custom_minimum_size.y = 32.0
+				control.reparent(actions, false)
+		# Panel and Control do not propagate content minimum sizes to the grid.
+		margin.minimum_size_changed.connect(_update_card_height.bind(card, margin))
+		_update_card_height(card, margin)
+
+
+func _update_card_height(card: Control, content: MarginContainer) -> void:
+	card.custom_minimum_size.y = maxf(CARD_HEIGHT, content.get_combined_minimum_size().y)
+
+
+func _update_grid_columns() -> void:
+	var grid := _container as GridContainer
+	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
+	if not grid or not scroll:
+		return
+	var available := scroll.size.x
+	var bar := scroll.get_v_scroll_bar()
+	if bar.visible:
+		available -= bar.size.x
+	var separation := float(grid.get_theme_constant("h_separation"))
+	grid.columns = clampi(int((available + separation) / (CARD_WIDTH + separation)), 1, 2)
+	# A single column may be narrower than the preferred authored card width.
+	var control_width := minf(180.0, maxf(0.0, available - 32.0))
+	for option in grid.find_children("*", "OptionButton", true, false):
+		(option as OptionButton).custom_minimum_size.x = control_width
+
+
 func _reorder_cards() -> void:
 	if not _container:
 		return
-	var preferred: Array[String] = ["cleanlogs", "resolution", "syncsettings", "SyncRiotClientSettings", "AppAudio", "UsePbe", "CloseToTray", "CheckForUpdates", "AppearOffline", "vanguard", "lang", "deleteall"]
+	var preferred: Array[String] = ["cleanlogs", "resolution", "TextScale", "syncsettings", "SyncRiotClientSettings", "AppAudio", "UsePbe", "CloseToTray", "CheckForUpdates", "AppearOffline", "vanguard", "lang", "deleteall"]
 	var index: int = 0
 	for card_name in preferred:
 		var card := _container.get_node_or_null(card_name)

@@ -18,10 +18,6 @@ const RESOLUTIONS: Array[Vector2i] = [
 	Vector2i(1440, 810),   # 16:9
 	Vector2i(1600, 900),   # 16:9
 	Vector2i(1920, 1080),  # Full HD, 16:9
-	Vector2i(2560, 1080),  # Ultrawide Full HD, 21:9
-	Vector2i(3440, 1440),  # Ultrawide 1440p, 21:9 (the common 21:9 monitor size)
-	Vector2i(3840, 1600),  # Ultrawide 4K, 21:9
-	Vector2i(5120, 2160),  # Super Ultrawide, 32:9
 ]
 
 const RESOLUTION_LABELS: Array[String] = [
@@ -30,10 +26,6 @@ const RESOLUTION_LABELS: Array[String] = [
 	"1440 × 810",
 	"1600 × 900",
 	"1920 × 1080 (Full HD)",
-	"2560 × 1080 (Ultrawide)",
-	"3440 × 1440 (Ultrawide 1440p)",
-	"3840 × 1600 (Ultrawide 4K)",
-	"5120 × 2160 (Super Ultrawide)",
 ]
 
 const DEFAULT_INDEX := 1 # 1280x720
@@ -90,7 +82,7 @@ func _apply_resolution(res: Vector2i) -> void:
 
 func _load_and_apply_saved_resolution() -> void:
 	var saved_index: int = DEFAULT_INDEX
-	var config = JsonFile.load_data(AppPaths.CONFIG_FILE)
+	var config := ConfigManager.get_snapshot()
 	var has_saved_size := false
 	if config is Dictionary:
 		var loaded: Variant = config.get(CONFIG_KEY, DEFAULT_INDEX)
@@ -118,9 +110,5 @@ func _sync_selected_size() -> void:
 
 
 func _save_resolution(index: int) -> void:
-	var config = JsonFile.load_data(AppPaths.CONFIG_FILE)
-	if not config is Dictionary:
-		config = {}
-	config[CONFIG_KEY] = index
-	if not JsonFile.save_data(AppPaths.CONFIG_FILE, config):
+	if not ConfigManager.set_value_and_save(CONFIG_KEY, index):
 		printerr("Resolution: Failed to save resolution setting.")

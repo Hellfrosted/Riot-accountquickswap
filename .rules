@@ -1,10 +1,23 @@
-# 2026-11-20: Add the Rust/Verus allocation core and Windows proof/build CI.
+# 2026-11-20: Document accessible settings, window close behavior, and verification policy.
 
 - `sgconfig.yml` loads rule files from `rules/`.
 - The Zed ast-grep extension does not register GDScript. Do not expect `.gd`
   diagnostics from it or add a custom native parser as a workaround.
 - Add rules only for languages registered by the extension and supported by the
   installed ast-grep CLI.
+
+## Interface and validation
+
+- Settings cards use content-sized containers with wrapping hints. Preserve cached
+  child-controller references when changing their layout.
+- `TextScale` stores the global font multiplier (100–150%). Scale from the
+  original font sizes, never from previously scaled values.
+- Window presets are 16:9; manually resized windows still support custom sizes.
+- `CloseToTray` is the legacy config key for “Minimize on close”. Godot cannot
+  hide its main window with `visible = false`; use the supported window mode.
+- Do not add unit tests. Use formal verification for core contracts and Godot
+  parse/import and runtime inspection for UI integration; do not call those
+  inspections formal proofs.
 
 ## Verified native core
 
