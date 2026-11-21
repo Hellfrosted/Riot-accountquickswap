@@ -4,10 +4,10 @@ extends Control
 # Settings view controller.
 
 const CARD_WIDTH := 480.0
-const CARD_HEIGHT := 120.0
+const CARD_HEIGHT := 96.0
 const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
 const FONT_BODY: FontFile = preload("res://assets/fonts/Spiegel-Regular.otf")
-const TEXT_SCALES: Array[float] = [1.0, 1.15, 1.25, 1.5]
+const TEXT_SCALES: Array[float] = [1.0, 1.15, 1.25, 1.5, 1.75, 2.0]
 
 @onready var _title_label: Label = $Label if has_node("Label") else null
 @onready var _container: Container = $GridContainer if has_node("GridContainer") else ($VBoxContainer if has_node("VBoxContainer") else null)
@@ -38,6 +38,8 @@ func _ready() -> void:
 		title_lbl.offset_bottom = 105.0
 		title_lbl.add_theme_font_size_override("font_size", 42)
 		title_lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		title_lbl.minimum_size_changed.connect(_update_header_clearance)
+		_update_header_clearance.call_deferred()
 	var main_div := get_node_or_null("Panel/title_divider") as TextureRect
 	if main_div:
 		main_div.offset_left = 53.0
@@ -47,6 +49,12 @@ func _ready() -> void:
 		main_div.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		main_div.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	# Colors and StyleBoxes remain authored in the scene.
+
+
+func _update_header_clearance() -> void:
+	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
+	if _title_label and scroll:
+		scroll.offset_top = maxf(136.0, _title_label.position.y + _title_label.get_combined_minimum_size().y + 24.0)
 
 
 # The grid now holds more cards than fit at once. Wrap it in a scroll container
@@ -255,7 +263,7 @@ func _ensure_app_audio_card() -> void:
 
 	var hint := Label.new()
 	hint.name = "Label2"
-	hint.text = "Enable or disable interface sound effects."
+	hint.text = ""
 	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	hint.offset_left = 14.0
 	hint.offset_top = 32.0
@@ -345,10 +353,6 @@ func _ensure_text_scale_card() -> void:
 	title.name = "Label"
 	title.text = "Text size"
 	panel.add_child(title)
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = "Adjust text size throughout the application."
-	panel.add_child(hint)
 	var option := OptionButton.new()
 	option.name = "OptionButton"
 	var saved_value: Variant = ConfigManager.get_value("TextScale", 1.0)
@@ -356,7 +360,7 @@ func _ensure_text_scale_card() -> void:
 	if saved_value is int or saved_value is float:
 		saved_scale = float(saved_value)
 	for index in range(TEXT_SCALES.size()):
-		option.add_item(["100%", "115%", "125%", "150%"][index])
+		option.add_item("%d%%" % roundi(TEXT_SCALES[index] * 100.0))
 		if is_equal_approx(saved_scale, TEXT_SCALES[index]):
 			option.select(index)
 	option.item_selected.connect(func(index: int) -> void:
@@ -413,6 +417,10 @@ func _layout_cards() -> void:
 			control.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 			control.custom_minimum_size = Vector2.ZERO
 			if control is Label:
+				if (control as Label).text.is_empty():
+					# Empty hints are redundant filler, not meaningful control states.
+					control.queue_free()
+					continue
 				var is_title: bool = control.name == "Label"
 				control.add_theme_font_override("font", FONT_DISPLAY if is_title else FONT_BODY)
 				control.add_theme_font_size_override("font_size", 20 if is_title else 13)

@@ -100,6 +100,10 @@ func _ready() -> void:
 	_show_home_view()
 	_play_startup_entrance()
 	_set_version_label()
+	if home_view:
+		home_view.resized.connect(_layout_home_header)
+		for label_name in ["riot", "switcher", "version"]:
+			(home_view.get_node(label_name) as Label).minimum_size_changed.connect(_layout_home_header)
 
 
 func _configure_resizable_window(config: Dictionary) -> void:
@@ -196,6 +200,32 @@ func _set_version_label() -> void:
 	var version_lbl := home_view.get_node_or_null("version") as Label
 	if version_lbl:
 		version_lbl.text = "%s  %s %s" % [Constants.APP_CHANNEL, Constants.APP_CODENAME, Constants.APP_VERSION]
+	_layout_home_header()
+
+
+func _layout_home_header() -> void:
+	if not home_view:
+		return
+	var riot_label := home_view.get_node("riot") as Label
+	var switcher_label := home_view.get_node("switcher") as Label
+	var version_label := home_view.get_node("version") as Label
+	var title_position := Vector2(17.0, -60.0)
+	riot_label.size = riot_label.get_combined_minimum_size()
+	switcher_label.size = switcher_label.get_combined_minimum_size()
+	version_label.size = version_label.get_combined_minimum_size()
+	riot_label.position = title_position
+	switcher_label.position = title_position + Vector2(riot_label.size.x + 4.0, 0.0)
+	var title_right := switcher_label.position.x + switcher_label.size.x
+	var title_bottom := title_position.y + maxf(riot_label.size.y, switcher_label.size.y)
+	if title_right + 16.0 + version_label.size.x <= home_view.size.x:
+		version_label.position = Vector2(title_right + 16.0, title_bottom - version_label.size.y)
+	else:
+		version_label.position = Vector2(title_position.x, title_bottom + 4.0)
+	var header_bottom := maxf(title_bottom, version_label.position.y + version_label.size.y)
+	var divider := home_view.get_node("title_divider") as TextureRect
+	divider.position.y = header_bottom + 8.0
+	var grid := home_view.get_node("GridContainer") as Control
+	grid.offset_top = maxf(35.0, header_bottom + 32.0)
 
 
 
@@ -219,22 +249,20 @@ func _play_home_title_entrance() -> void:
 	for i in range(nodes.size()):
 		var n := nodes[i]
 		var target_alpha := 0.66 if n == version_lbl else 1.0
-		var target_y := -26.0 if n == version_lbl else -60.0
+
 		n.modulate.a = 0.0
 		var has_offset: bool = "offset_transform_enabled" in n
 		if has_offset:
 			n.set("offset_transform_enabled", true)
 			n.set("offset_transform_position", Vector2(0.0, -8.0))
 			n.set("offset_transform_visual_only", true)
-		else:
-			n.position.y = target_y - 8.0
+
 
 		var delay := i * 0.02
 		_home_title_tween.tween_property(n, "modulate:a", target_alpha, 0.16).set_delay(delay).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		if has_offset:
 			_home_title_tween.tween_property(n, "offset_transform_position", Vector2.ZERO, 0.18).set_delay(delay).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		else:
-			_home_title_tween.tween_property(n, "position:y", target_y, 0.18).set_delay(delay).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
 
 
 func _play_startup_entrance() -> void:
@@ -318,11 +346,12 @@ func _apply_text_scale(value: Variant) -> void:
 	if value is float or value is int:
 		var requested := float(value)
 		if is_finite(requested):
-			factor = clampf(requested, 1.0, 1.5)
+			factor = clampf(requested, 1.0, 2.0)
 	if is_equal_approx(factor, _applied_text_scale):
 		return
 	_applied_text_scale = factor
 	_scale_control_fonts(self, factor)
+	_layout_home_header.call_deferred()
 
 
 func _scale_control_fonts(node: Node, factor: float) -> void:
@@ -1129,11 +1158,13 @@ func close_to_tray_or_quit() -> void:
 		save_session_and_quit()
 
 
-# Preserve the session before minimizing the main window.
+# Minimize first so the close button responds immediately. Session saving can
+# block on disk/process checks; doing it after the window is minimized keeps the
+# "Minimize on close" setting from looking unresponsive.
 func _hide_to_tray() -> void:
+	get_window().mode = Window.MODE_MINIMIZED
 	if profile_grid and is_instance_valid(profile_grid):
 		profile_grid.save_running_session()
-	get_window().mode = Window.MODE_MINIMIZED
 
 
 func _on_tray_show_window_requested() -> void:

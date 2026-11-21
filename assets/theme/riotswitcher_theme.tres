@@ -2,8 +2,8 @@
 
 [ext_resource type="FontFile" uid="uid://dfei6q4y1tko7" path="res://assets/fonts/Spiegel-Regular.otf" id="1_font_body"]
 [ext_resource type="FontFile" uid="uid://bfy024uro6jv4" path="res://assets/fonts/BeaufortforLoL-Bold.otf" id="2_font_display"]
-[ext_resource type="Texture2D" uid="uid://cp2060163ujg5" path="res://assets/theme/switch_off.svg" id="3_switch_off"]
-[ext_resource type="Texture2D" uid="uid://vt5cky3bxjtn" path="res://assets/theme/switch_on.svg" id="4_switch_on"]
+[ext_resource type="Texture2D" uid="uid://b104xx4fiav62" path="res://assets/theme/switch_off.svg" id="3_switch_off"]
+[ext_resource type="Texture2D" uid="uid://bx3imrd6krxw1" path="res://assets/theme/switch_on.svg" id="4_switch_on"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_button_disabled"]
 content_margin_left = 14.0

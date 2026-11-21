@@ -266,7 +266,7 @@ func _ensure_modal_layout_and_backgrounds() -> void:
 		if not card:
 			continue
 		var col := i % 4
-		var row := int(i / 4)
+		var row := int(i / 4.0)
 		var x := col * (card_w + gap_x)
 		var y := row * (card_h + gap_y)
 		card.offset_left = x
@@ -533,6 +533,9 @@ func _on_save_pressed() -> void:
 
 	var description: String = _desc_input.text.strip_edges() if _desc_input else ""
 
+	var use_pbe: Variant = null
+	if _pbe_check:
+		use_pbe = _pbe_check.button_pressed
 	var success: bool = profile_manager.update_profile(
 		old_name,
 		new_name,
@@ -540,7 +543,7 @@ func _on_save_pressed() -> void:
 		true,
 		true,
 		description,
-		bool(_pbe_check.button_pressed) if _pbe_check else null
+		use_pbe
 	)
 
 	if not success:

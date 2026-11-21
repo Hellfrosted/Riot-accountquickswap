@@ -84,12 +84,12 @@ func _notification(what: int) -> void:
 
 
 func _create_swatch_icon() -> Texture2D:
-	var size := 14
-	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var center := Vector2(float(size - 1) * 0.5, float(size - 1) * 0.5)
+	var icon_size := 14
+	var img := Image.create(icon_size, icon_size, false, Image.FORMAT_RGBA8)
+	var center := Vector2(float(icon_size - 1) * 0.5, float(icon_size - 1) * 0.5)
 	var radius := 5.2
-	for y in range(size):
-		for x in range(size):
+	for y in range(icon_size):
+		for x in range(icon_size):
 			var dist := Vector2(float(x), float(y)).distance_to(center)
 			var alpha := clampf(radius + 0.6 - dist, 0.0, 1.0)
 			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))

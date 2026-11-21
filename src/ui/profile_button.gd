@@ -1037,7 +1037,7 @@ func _show_hover_info() -> void:
 		return
 
 	var raw_nick: String = profile_data.get("summoner_name", "").strip_edges()
-	var display_nick: String = raw_nick if not raw_nick.is_empty() else profile_data.get("profile_name", "Account")
+
 	var level: int = int(profile_data.get("summoner_level", 0))
 	var tier: String = str(profile_data.get("rank_tier", "UNRANKED")).to_upper().strip_edges()
 	if tier.is_empty():
