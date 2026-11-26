@@ -1,5 +1,11 @@
 use vstd::prelude::*;
 
+pub mod backup;
+pub mod lifecycle;
+pub mod paths;
+pub mod settings;
+pub mod video;
+
 verus! {
 
 /// The ASCII alphabet accepted by the component boundary.
