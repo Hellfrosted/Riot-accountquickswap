@@ -70,40 +70,46 @@ and tokens are never shared.
 
 ## Building
 
-Install [Git LFS](https://git-lfs.com/) before cloning this repository. Images,
-fonts, audio, and vendored addon DLLs are stored in LFS. For an existing clone,
-run these commands before opening Godot:
+Install [Git LFS](https://git-lfs.com/), PowerShell 7, Rustup, and the Visual
+Studio C++ build tools with the Windows SDK. Use Windows x64 and the pinned
+MSVC toolchain.
 
 ```powershell
-git lfs install
 git lfs pull
+rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy --component rustfmt
+./scripts/check.ps1 -Full
+./verified/target/release/riot-switcher.exe
 ```
 
-Build the Windows x64 Rust extension **before opening the project in Godot**:
+The native application uses [Rune](https://github.com/anomalyco/rune). The fonts,
+images and UI sounds are embedded in the executable. The workspace pins Rune
+and its upstream patches to a single Git revision.
 
-```powershell
-rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy
-./verified/verify.ps1 -Release
-```
+## Existing installations
 
-This checks the Verus proofs and builds both debug and release DLLs. See
-[`verified/README.md`](verified/README.md) for requirements and the exact proof
-boundary. The verified core covers directory-slot selection and a restricted
-filename-component check, not the whole application. Profile allocation has no
-GDScript fallback when the native extension is missing.
+Riot Switcher reads the existing per-user data at
+`%APPDATA%\Godot\app_userdata\Riot Switcher`. That folder holds the profile JSON,
+saved Riot sessions, preferences and uploaded backgrounds. Exit the previous
+launcher before opening the native app. Use `RIOT_SWITCHER_DATA_DIR` with an
+absolute path to open a separate data folder.
 
-Then open the project in the Godot editor. The Catui Builder addon adds a panel at the bottom of the editor: pick the engine modules you want and press Build. The result is a lightweight Godot template used to export Riot Switcher. The template must retain GDExtension support. Release exports also require the release DLL built above.
+Encrypted v2 account backups can be opened by both builds. The native app also
+reads v1 backups after confirmation. Restoring a backup replaces the account
+list, saved profile directories and uploaded backgrounds. The current app
+settings stay in place.
 
 ## Development checks
 
-From the repository root, in PowerShell 7+:
-
 ```powershell
-./scripts/check.ps1          # formatting, clippy, headless tests
-./scripts/check.ps1 -Full    # also runs the Verus proof and debug/release builds
+./scripts/check.ps1          # rustfmt, Clippy, Verus proof
+./scripts/check.ps1 -Full    # checks plus locked debug and release builds
 ```
 
-The tests in `tests/run_tests.gd` are dependency-free and run through Godot's headless script mode. They cover the pure path helpers that the Verus proof does not reach. `scripts/install-hooks.ps1` is opt-in: it points `core.hooksPath` at the tracked `.githooks` directory so the fast checks run before each commit. See `AGENTS.md` for agent-facing rules, invariants and the profile lifecycle.
+[`verified/README.md`](verified/README.md) lists the exact proof guarantees and
+the Windows integration that still needs runtime checks. To render the native
+interface with test data, set `RIOT_SWITCHER_DATA_DIR` to a disposable absolute
+path and run `./verified/target/debug/riot-switcher.exe --snap accounts.png`.
+The opt-in pre-commit hook runs `./scripts/check.ps1`.
 
 ## AI Usage
 
@@ -119,4 +125,4 @@ All product and company names are trademarks or registered trademarks of their r
 
 Use of Riot Switcher is at your own risk. The developer is not responsible for any consequences, including penalties or bans, resulting from its use.
 
-Made with Godot Engine.
+Made with Rust and Rune.

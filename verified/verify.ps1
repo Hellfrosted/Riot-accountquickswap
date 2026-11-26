@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$VerusPath,
-    [switch]$Release
+    [switch]$Release,
+    [switch]$ProofOnly
 )
 
 Set-StrictMode -Version Latest
@@ -48,7 +49,14 @@ if (-not $VerusPath) {
     }
     # Extract the checked archive on every run; do not trust cached executables.
     $extracted = Join-Path $cache 'verus-x86-win'
-    if (Test-Path -LiteralPath $extracted) { Remove-Item -LiteralPath $extracted -Recurse -Force }
+    if (Test-Path -LiteralPath $extracted) {
+        $resolved = (Resolve-Path -LiteralPath $extracted).Path
+        $expected = Join-Path (Resolve-Path -LiteralPath $cache).Path 'verus-x86-win'
+        if ($resolved -ne $expected -or (Get-Item -LiteralPath $resolved).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'The existing Verus extraction folder is outside the expected cache path.'
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
     Expand-Archive -LiteralPath $archive -DestinationPath $cache -Force
     $VerusPath = Join-Path $extracted 'verus.exe'
 }
@@ -65,9 +73,11 @@ try {
     $versionOutput | Write-Host
     Invoke-Checked 'rustup' @('run', $toolchain, 'rustc', '--version')
     Invoke-Checked $VerusPath @('core/src/lib.rs', '--crate-type', 'lib', '--no-cheating')
-    Invoke-Checked 'cargo' @('build', '--locked', '--workspace')
-    if ($Release) {
-        Invoke-Checked 'cargo' @('build', '--locked', '--workspace', '--release')
+    if (-not $ProofOnly) {
+        Invoke-Checked 'cargo' @('build', '--locked', '--workspace')
+        if ($Release) {
+            Invoke-Checked 'cargo' @('build', '--locked', '--workspace', '--release')
+        }
     }
 } finally {
     $env:RUSTUP_TOOLCHAIN = $previousToolchain

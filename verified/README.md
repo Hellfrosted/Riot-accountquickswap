@@ -1,134 +1,61 @@
-# Verified allocation core (Windows x64)
+# Verification and native build
 
-This workspace proves two pure Rust functions. It does **not** prove the whole
-application. The native Godot wrapper and GDScript integration remain unverified.
+The workspace builds the Windows x64 Riot Switcher executable. The application
+links the same `riot_verified_core` source that Verus checks. `cargo build`
+compiles the executable. `verify.ps1` runs the proof checker.
 
-## Requirements and pins
+## Toolchain
 
-- Native Windows x64, PowerShell 7+, Rustup, and Visual Studio C++ build tools with
-  the Windows SDK (MSVC linker).
-- Rust `1.99.1-x86_64-pc-windows-msvc`, as pinned in `rust-toolchain.toml`.
-- Verus `0.2026.11.02.8bf68ee`.
-- `vstd = "=0.0.0-2026-11-01-0251"`, matching that Verus release.
-- `godot = "=0.5.5"`, default features disabled, with the minimal `api-4-7`
-  bindings. The extension configuration supports **Windows x64 only** and
-  requires Godot 4.7 or newer.
+- Rust `1.99.1-x86_64-pc-windows-msvc` with `rustfmt` and `clippy`
+- Verus `0.2026.11.02.8bf68ee` and `vstd` `0.0.0-2026-11-01-0251`
+- PowerShell 7, Visual Studio C++ build tools, Windows SDK and Git LFS
 
-Keep `Cargo.lock` committed. Cargo commands use `--locked`; a missing or stale
-lockfile is a failure, not permission to resolve different dependencies.
-
-## Verify and build
-
-From the repository root:
+Use the native Cargo target and output directory, and pass `--locked` to build,
+check and Clippy. Keep `Cargo.lock` versioned. Rune and its upstream patches
+share a revision in the workspace manifest and desktop manifest.
 
 ```powershell
-rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy
-./verified/verify.ps1
-# Also build the release DLL (debug is always built first):
-./verified/verify.ps1 -Release
+./verified/verify.ps1 -ProofOnly # proof
+./verified/verify.ps1            # proof and debug build
+./verified/verify.ps1 -Release   # proof plus debug and release builds
+./scripts/check.ps1 -Full       # the same proof and builds, with formatting and Clippy
 ```
 
-The script runs Verus directly on `core/src/lib.rs` with `--crate-type lib
---no-cheating`, then builds the Cargo workspace. Verus rejects `assume`, `admit`,
-`verifier::external_body`, `assume_specification`, and options that weaken checks.
-The extension links the `riot_verified_core` path dependency: this is the same
-source file that Verus checks, not a separate model or copied implementation.
-Cargo alone compiles the executable code but does not run the proof checker.
+`verify.ps1` runs Verus with `--no-cheating`. It checks the Windows archive
+against SHA256 `221f471d5925c4b55362cbd20a1bb15333338962902c2283b3f2b4d4c8930456`
+before extracting it in `build/`. Pass `-VerusPath` to use a trusted local Verus
+installation whose reported version matches the pin. CI uses the same scripts.
 
-Without `-VerusPath`, the script downloads this exact archive into the ignored
-repository `build/verus-0.2026.11.02.8bf68ee/` cache:
+## Proof coverage
 
-- [Verus Windows x64 release archive](https://github.com/verus-lang/verus/releases/download/release/0.2026.11.02.8bf68ee/verus-0.2026.11.02.8bf68ee-x86-win.zip)
-- SHA256: `221f471d5925c4b55362cbd20a1bb15333338962902c2283b3f2b4d4c8930456`
-- Source: the `digest` field of GitHub release asset `700541664` in the
-  [release API](https://api.github.com/repos/verus-lang/verus/releases/tags/release/0.2026.11.02.8bf68ee).
+| Executable policy | Contract |
+| --- | --- |
+| `choose_slot` | Returns the first vacant index or the snapshot length. Every earlier index is occupied. |
+| `safe_component` | Recognizes 1–128 bytes drawn from ASCII letters, digits, `_` and `-`. |
+| `paths::is_relative_path` | Recognizes relative paths with nonempty components, excludes forbidden filename bytes and excludes components ending in a dot or a space. The single-component mode excludes separators. |
+| `lifecycle::begin` and `after_success` | Start with process shutdown. Each successful transition advances. A previous session can be saved only after shutdown. Restore follows owner clearance. Launch follows restoration and recording the new owner. |
+| `settings::league_role` | Distinguishes personal, source, follower and unconfigured settings. Only the selected profile receives the source role when sharing is enabled. |
+| `video::decimal_token` and `replace_value` | Accepted numbers include at least one ASCII digit and at most one permitted dot. Splicing preserves the exact bytes before and after the selected range. |
+| `backup::ciphertext_range` and `allowed_kdf_iterations` | Recognize the v1 and v2 ciphertext ranges, AES block alignment, tag space and accepted PBKDF2 work factors. |
 
-The archive hash is checked on every run, before extraction. A cache mismatch
-fails closed; remove the archive and retry. Downloads require GitHub access.
-The pinned digest protects against changed release bytes, not a compromised
-machine or toolchain.
+The proof input for allocation is an occupancy snapshot. The Windows adapter
+constructs candidates, checks reparse points and reserved names, then reserves a
+new directory with exclusive creation. The app holds a single-instance lock for
+the data directory and serializes file publication through its worker. Those
+checks depend on Windows path resolution and filesystem behavior.
 
-You can instead use an existing, complete Verus distribution:
+The Rust adapters implement process discovery and launch, JSON and INI parsing,
+allowed settings keys, archive extraction, cryptography, rendering and audio.
+Verus establishes the contracts in the table. Runtime verification of the
+adapters uses disposable data, headless Rune scripts, and live integration with
+Riot or League where available.
 
-```powershell
-./verified/verify.ps1 -VerusPath 'C:\tools\verus-x86-win\verus.exe' -Release
-```
+## Workspace
 
-This checks the reported Verus version but does not authenticate the supplied
-executable or its adjacent libraries and solver. Use only a trusted distribution.
-Keep those files together. The script selects the pinned Rust toolchain for the
-child processes and restores the caller's toolchain environment afterwards.
-Use the native default Cargo target and output directory; do not override them
-with `CARGO_BUILD_TARGET`, `CARGO_TARGET_DIR`, or local Cargo configuration.
+- `core/` contains executable Verus policies and their contracts.
+- `storage/` joins validated Windows paths and allocates profile directories.
+- `desktop/` contains the Rune UI and the Windows and Riot adapters.
 
-## Run, import, and export
-
-**Build the debug extension before opening or importing the project in Godot.**
-Its descriptor loads `verified/target/debug/riot_verified_extension.dll` for debug
-runs. There is no GDScript allocation fallback when the extension is missing.
-For example, after a successful build, with Godot 4.7+ on `PATH`:
-
-```powershell
-godot --headless --path . --editor --import
-```
-
-**Build with `-Release` before exporting.** Release exports load
-`verified/target/release/riot_verified_extension.dll`. Building only the debug
-DLL is not enough for an export.
-
-Optional integration smoke checks: use disposable profile data to add colliding
-names, names with non-ASCII characters, and names with punctuation. Check that
-new directories use the native allocator, existing valid directory names remain
-unchanged, and add fails rather than adopting a pre-existing destination. Also
-check rename and legacy normalization. These checks exercise integration; they
-are not unit tests or mathematical proofs.
-
-The dependency-free headless tests in `tests/run_tests.gd` cover pure GDScript
-path helpers outside the proof boundary. Run them from the repository root with
-`godot --headless --path . --script res://tests/run_tests.gd`, or use
-`./scripts/check.ps1` for the full local fence.
-
-## Exact proof boundary
-
-- `choose_slot(occupied)` returns `slot <= occupied.len()`. Every index before
-  `slot` is occupied. If `slot < occupied.len()`, that index is vacant. Thus it
-  returns the first vacancy, or exactly the vector length if all entries are
-  occupied. The input is only an occupancy snapshot, not the filesystem.
-- `safe_component(bytes)` returns true **if and only if** the byte length is
-  `1..=128` and every byte is ASCII `A-Z`, `a-z`, `0-9`, `_`, or `-`. This does
-  not by itself establish all Windows filename rules (for example, reserved
-  device names), path containment, or filesystem safety.
-
-GDScript delegates profile directory allocation to the native wrapper. Existing
-valid directories are preserved. For new allocations, the unverified wrapper
-uses a `profile_` prefix, a stem of at most 80 input characters mapped to lowercase
-ASCII alphanumerics or `_`, and, when needed, numeric suffixes starting at `_2`.
-It gathers reserved names and filesystem entries and passes an occupancy vector
-to the proved selection function. It checks the selected component with the
-proved predicate. Construction of candidates, snapshot completeness, case
-handling, suffix bounds, and sanitization are **not** proved.
-
-Add requests use exclusive `create_dir`: if another process takes the destination
-first, allocation fails rather than adopting it. Rename and normalization resolve
-against a snapshot without an exclusive reservation guarantee. Callers must
-serialize profile mutations; this is not a proof of race freedom.
-
-There is no end-to-end proof of Windows I/O, paths, symlinks/reparse points,
-permissions, Godot bindings, GDScript, JSON persistence, sanitization, or profile
-operations. The proof also relies on Verus, its bundled `vstd` specifications and
-solver, Rust, and the compiler/toolchain behaving as intended.
-
-## CI
-
-`.github/workflows/verify.yml` runs on Windows: pinned toolchain installation,
-proof with `--no-cheating`, locked debug and release workspace builds, then locked
-Clippy with warnings denied. It does not run Godot tests or import, and claims no
-runtime integration coverage. Both remain local checks so CI does not introduce
-an unpinned engine download.
-
-To run the same lint check locally:
-
-```powershell
-cd verified
-cargo +1.99.1-x86_64-pc-windows-msvc clippy --locked --workspace --all-targets -- -D warnings
-```
+Run the debug executable against a disposable data folder to inspect it using
+Rune's `--snap`, `--tree` and `--script` flags. Use the release build for manual
+Windows window, tray and audio checks.
