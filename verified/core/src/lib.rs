@@ -36,7 +36,7 @@ fn is_allowed_byte(byte: u8) -> (allowed: bool)
 pub fn safe_component(bytes: &Vec<u8>) -> (safe: bool)
     ensures
         safe == (0 < bytes.len() <= 128
-            && forall|i: int| 0 <= i < bytes.len() ==> allowed_byte(bytes[i])),
+            && forall|i: int| 0 <= i < bytes.len() ==> allowed_byte(#[trigger] bytes[i])),
 {
     if bytes.is_empty() || bytes.len() > 128 {
         return false;
@@ -46,7 +46,7 @@ pub fn safe_component(bytes: &Vec<u8>) -> (safe: bool)
         invariant
             0 < bytes.len() <= 128,
             index <= bytes.len(),
-            forall|i: int| 0 <= i < index ==> allowed_byte(bytes[i]),
+            forall|i: int| 0 <= i < index ==> allowed_byte(#[trigger] bytes[i]),
         decreases bytes.len() - index,
     {
         if !is_allowed_byte(bytes[index]) {
