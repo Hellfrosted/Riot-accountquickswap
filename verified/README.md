@@ -18,13 +18,14 @@ share a revision in the workspace manifest and desktop manifest.
 ./verified/verify.ps1 -ProofOnly # proof
 ./verified/verify.ps1            # proof and debug build
 ./verified/verify.ps1 -Release   # proof plus debug and release builds
-./scripts/check.ps1 -Full       # the same proof and builds, with formatting and Clippy
+./scripts/check.ps1 -Full       # proof and builds, plus formatting, Clippy and runtime tests
 ```
 
 `verify.ps1` runs Verus with `--no-cheating`. It checks the Windows archive
 against SHA256 `221f471d5925c4b55362cbd20a1bb15333338962902c2283b3f2b4d4c8930456`
 before extracting it in `build/`. Pass `-VerusPath` to use a trusted local Verus
-installation whose reported version matches the pin. CI uses the same scripts.
+installation whose reported version matches the pin. The optional Windows
+workflow runs `./scripts/check.ps1`, the same gate as the local hook.
 
 ## Proof coverage
 
@@ -46,9 +47,11 @@ checks depend on Windows path resolution and filesystem behavior.
 
 The Rust adapters implement process discovery and launch, JSON and INI parsing,
 allowed settings keys, archive extraction, cryptography, rendering and audio.
-Verus establishes the contracts in the table. Runtime verification of the
-adapters uses disposable data, headless Rune scripts, and live integration with
-Riot or League where available.
+Verus establishes the contracts in the table. The local gate also runs Windows
+regressions for path containment, profile allocation and persistence, file
+rollback, and session switching with fake process calls. Headless Rune checks
+exercise the UI separately. Real process and login behavior still needs a
+manual test with Riot or League.
 
 ## Workspace
 
@@ -56,6 +59,7 @@ Riot or League where available.
 - `storage/` joins validated Windows paths and allocates profile directories.
 - `desktop/` contains the Rune UI and the Windows and Riot adapters.
 
-Run the debug executable against a disposable data folder to inspect it using
-Rune's `--snap`, `--tree` and `--script` flags. Use the release build for manual
-Windows window, tray and audio checks.
+Rune's debug `--snap`, `--tree` and `--script` flags use isolated sample
+profiles. See [safe UI reproduction](../README.md#safe-ui-reproduction) for
+interactive preview. Use the release build for manual Windows window, tray and
+audio checks.

@@ -140,3 +140,31 @@ pub fn copy_contents(source: &Path, destination: &Path) -> io::Result<()> {
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, message)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_second_publication_restores_both_destinations() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("source");
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        fs::write(&source, b"new")?;
+        fs::write(&first, b"first original")?;
+        fs::write(&second, b"second original")?;
+        let mut changes = [
+            FileChange::stage(&source, first.clone(), true, false)?.unwrap(),
+            FileChange::stage(&source, second.clone(), true, false)?.unwrap(),
+        ];
+        fs::remove_file(changes[1].staging.path().join("incoming"))?;
+        assert_eq!(
+            apply_changes(&mut changes).unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(fs::read(first)?, b"first original");
+        assert_eq!(fs::read(second)?, b"second original");
+        Ok(())
+    }
+}

@@ -40,4 +40,4 @@ if ($current -and $current -ne ".githooks" -and -not $Force) {
 
 git config --local core.hooksPath .githooks
 Write-Host "Enabled the pre-commit hook (core.hooksPath=.githooks)." -ForegroundColor Green
-Write-Host "Run scripts/check.ps1 -Full before pushing to include the Verus proof."
+Write-Host "The pre-commit check includes runtime tests and the Verus proof. Use scripts/check.ps1 -Full for build or release changes."

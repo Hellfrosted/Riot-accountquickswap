@@ -7,7 +7,6 @@ publish = false
 [[bin]]
 name = "riot-switcher"
 path = "src/main.rs"
-test = false
 
 [dependencies]
 aes = "0.8"

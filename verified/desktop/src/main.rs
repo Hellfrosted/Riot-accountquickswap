@@ -11,6 +11,8 @@ mod maintenance;
 mod preferences;
 mod presence;
 mod session;
+#[cfg(test)]
+mod storage_tests;
 mod store;
 mod ui;
 mod video;
@@ -142,18 +144,44 @@ struct Desktop {
     update_check: Option<mpsc::Receiver<Option<String>>>,
     latest_version: Option<String>,
     presence: Arc<Mutex<Option<presence::Proxy>>>,
+    preview: bool,
+    _preview_data: Option<tempfile::TempDir>,
 }
 
 impl Desktop {
     fn open() -> Self {
-        let result = env::var_os("RIOT_SWITCHER_DATA_DIR")
-            .map(PathBuf::from)
-            .map(Ok)
-            .unwrap_or_else(Store::default_root)
-            .and_then(Store::open);
+        let preview = env::var_os("RIOT_SWITCHER_PREVIEW").is_some_and(|value| value == "1")
+            || (cfg!(debug_assertions) && env::args_os().len() > 1);
+        Self::open_mode(preview)
+    }
+
+    fn open_mode(preview: bool) -> Self {
+        let mut preview_data = None;
+        let result = if preview {
+            Self::preview_store().map(|(data, store)| {
+                preview_data = Some(data);
+                store
+            })
+        } else {
+            env::var_os("RIOT_SWITCHER_DATA_DIR")
+                .map(PathBuf::from)
+                .map(Ok)
+                .unwrap_or_else(Store::default_root)
+                .and_then(Store::open)
+        };
         let (store, status) = match result {
-            Ok(store) => (Some(store), String::new()),
-            Err(error) => (None, format!("Could not open Riot Switcher data. {error}")),
+            Ok(store) => (
+                Some(store),
+                if preview {
+                    "Preview mode · sample accounts".into()
+                } else {
+                    String::new()
+                },
+            ),
+            Err(error) => {
+                diagnostic("open data", Some(error.kind()));
+                (None, format!("Could not open Riot Switcher data. {error}"))
+            }
         };
         Self {
             store,
@@ -179,7 +207,31 @@ impl Desktop {
             update_check: None,
             latest_version: None,
             presence: Arc::new(Mutex::new(None)),
+            preview,
+            _preview_data: preview_data,
         }
+    }
+
+    fn preview_store() -> io::Result<(tempfile::TempDir, Store)> {
+        let data = tempfile::Builder::new()
+            .prefix("riot-switcher-preview-")
+            .tempdir()?;
+        let mut store = Store::open(data.path().to_owned())?;
+        for (name, pbe, background) in [("Example Live", false, 0), ("Example PBE", true, 1)] {
+            let mut profile = Profile::empty();
+            profile.profile_name = name.into();
+            profile.use_pbe = Some(pbe);
+            profile.custom_background_image = assets::PRESETS[background].0.into();
+            store.save_profile(None, profile)?;
+        }
+        Ok((data, store))
+    }
+
+    fn preview_blocks(&mut self) -> bool {
+        if self.preview {
+            self.status = "This action is disabled in preview mode.".into();
+        }
+        self.preview
     }
 
     fn setup(&mut self, waker: Waker) {
@@ -354,12 +406,18 @@ impl Desktop {
     }
 
     fn clean_logs(&mut self) {
+        if self.preview_blocks() {
+            return;
+        }
         self.run_operation("Cleaning Riot log files…", |store, _| {
             maintenance::clean_logs(store).map(Outcome::Message)
         });
     }
 
     fn change_vanguard(&mut self, start: bool) {
+        if self.preview_blocks() {
+            return;
+        }
         self.run_operation("Updating the Vanguard service…", move |_, _| {
             maintenance::vanguard(start).map(Outcome::Message)
         });
@@ -449,7 +507,9 @@ impl Desktop {
     }
 
     fn check_updates(&mut self) {
-        if !self.config("CheckForUpdates").as_bool().unwrap_or(true) || self.update_check.is_some()
+        if self.preview
+            || !self.config("CheckForUpdates").as_bool().unwrap_or(true)
+            || self.update_check.is_some()
         {
             return;
         }
@@ -465,15 +525,16 @@ impl Desktop {
     }
 
     fn start_watch(&mut self) {
-        if let (Some(store), Some(owner), Some(waker)) =
-            (&self.store, &self.trusted_owner, &self.waker)
+        if !self.preview
+            && let (Some(store), Some(owner), Some(waker)) =
+                (&self.store, &self.trusted_owner, &self.waker)
         {
             self.watch = lcu::Watch::start(store, owner, waker.clone());
         }
     }
 
     fn start_or_stop(&mut self, index: usize) {
-        if self.operation.is_some() {
+        if self.preview_blocks() || self.operation.is_some() {
             return;
         }
         let Some(target) = self.profiles().get(index).cloned() else {
@@ -498,7 +559,7 @@ impl Desktop {
     }
 
     fn prepare_backup(&mut self, path: PathBuf, export: bool) {
-        if self.operation.is_some() || self.store.is_none() {
+        if self.preview_blocks() || self.operation.is_some() || self.store.is_none() {
             return;
         }
         let action = if export {
@@ -557,7 +618,7 @@ impl Desktop {
 
     fn run_operation(
         &mut self,
-        status: &str,
+        status: &'static str,
         run: impl FnOnce(&mut Store, &dyn Fn(&'static str)) -> io::Result<Outcome> + Send + 'static,
     ) {
         if self.operation.is_some() {
@@ -573,10 +634,15 @@ impl Desktop {
         let profiles = store.profiles().to_vec();
         let (sender, events) = mpsc::channel();
         thread::spawn(move || {
+            let stage = std::cell::Cell::new(status);
             let result = run(&mut store, &|message| {
+                stage.set(message);
                 let _ = sender.send(SessionEvent::Progress(message));
                 waker();
             });
+            if let Err(error) = &result {
+                diagnostic(stage.get(), Some(error.kind()));
+            }
             let _ = sender.send(SessionEvent::Finished(Box::new(store), result));
             waker();
         });
@@ -655,9 +721,11 @@ impl Desktop {
             return false;
         }
         self.save_geometry();
-        if let Some(store) = &self.store
+        if !self.preview
+            && let Some(store) = &self.store
             && let Err(error) = session::save_running(store, self.trusted_owner.as_deref())
         {
+            diagnostic("save running session", Some(error.kind()));
             self.error(format!("Could not save the running session. {error}"));
             return false;
         }
@@ -690,9 +758,52 @@ impl Desktop {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn preview_uses_fresh_sample_data_and_blocks_external_actions() {
+    let mut desktop = Desktop::open_mode(true);
+    let fresh = Desktop::open_mode(true);
+    assert_ne!(
+        desktop._preview_data.as_ref().unwrap().path(),
+        fresh._preview_data.as_ref().unwrap().path()
+    );
+    assert_eq!(desktop.profiles().len(), 2);
+    assert!(!desktop.profiles()[0].is_pbe(true));
+    assert!(desktop.profiles()[1].is_pbe(false));
+    desktop.waker = Some(Arc::new(|| {}));
+    let actions: [fn(&mut Desktop); 4] = [
+        Desktop::clean_logs,
+        |d| d.change_vanguard(true),
+        |d| d.start_or_stop(0),
+        |d| d.prepare_backup(PathBuf::new(), false),
+    ];
+    for action in actions {
+        desktop.status.clear();
+        action(&mut desktop);
+        assert!(desktop.status.contains("disabled in preview"));
+        assert!(desktop.operation.is_none());
+        assert!(desktop.backup_prompt.is_none());
+    }
+    desktop.check_updates();
+    assert!(desktop.update_check.is_none());
+}
+
+fn diagnostic(operation: &'static str, kind: Option<io::ErrorKind>) {
+    if cfg!(debug_assertions)
+        && env::var_os("RIOT_SWITCHER_DIAGNOSTICS").is_some_and(|value| value == "1")
+    {
+        use std::io::Write as _;
+        let _ = match kind {
+            Some(kind) => writeln!(io::stderr(), "Riot Switcher: {operation}: {kind:?}"),
+            None => writeln!(io::stderr(), "Riot Switcher: {operation}"),
+        };
+    }
+}
+
 fn main() -> io::Result<()> {
     rune::set_app_icon(assets::asset!("icon.ico").to_vec()).map_err(io::Error::other)?;
     let desktop = Desktop::open();
+    let preview = desktop.preview;
     let mut spec = AppSpec::new(
         "Riot Switcher",
         desktop.initial_size(),
@@ -713,15 +824,17 @@ fn main() -> io::Result<()> {
     let handle = app.handle();
     let mut tray = None;
     app.on_ready(move |_| {
-        if tray.is_some() {
+        if preview || tray.is_some() {
             return;
         }
         let cache = ImageCache::new(Arc::new(|| {}));
         let icon = cache.load_scaled(&assets::asset!("icon_nobg.png")[..], 32.0, 1.0);
         if icon.wait().is_err() {
+            diagnostic("decode tray icon", None);
             return;
         }
         let Some((w, h, rgba)) = icon.pixels().to_rgba() else {
+            diagnostic("convert tray icon", None);
             return;
         };
         let spec = TraySpec::new("RiotSwitcher", "Riot Switcher", TrayIcon::rgba(w, h, rgba))
@@ -746,6 +859,9 @@ fn main() -> io::Result<()> {
         })
         .ok();
         let available = tray.is_some();
+        if !available {
+            diagnostic("create tray icon", None);
+        }
         handle.update(move |s, _| {
             s.tray_available = available;
             s.check_updates();

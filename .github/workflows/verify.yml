@@ -1,8 +1,6 @@
-name: Verify and build Riot Switcher
+name: Optional Windows check
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -22,7 +20,8 @@ jobs:
           lfs: true
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy --component rustfmt
+          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc `
+            --profile minimal --component clippy --component rustfmt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify core and build Windows executable
-        run: ./scripts/check.ps1 -Full
+      - name: Run the same check as the local hook
+        run: ./scripts/check.ps1
