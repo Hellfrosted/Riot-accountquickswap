@@ -28,7 +28,7 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 
 Riot Switcher uses a standard resizable Windows window. Drag any edge or corner
 to choose a practical size; the app remembers the last window size when it
-reopens. Settings → Window size also keeps 16:9, 21:9 and 32:9 presets as quick
+reopens. Settings → Appearance → Window size also keeps 16:9, 21:9 and 32:9 presets as quick
 shortcuts, including **3440 × 1440**, 2560 × 1080, 3840 × 1600 and 5120 × 2160.
 The interface scales from a 1280 × 720 reference size. On large windows it adds
 columns instead of continuing to enlarge the cards.
@@ -36,13 +36,13 @@ columns instead of continuing to enlarge the cards.
 ## PBE (Public Beta Environment)
 
 Choose **LIVE** or **PBE** when adding or editing an account. Profiles without an
-explicit choice follow **Settings → Default channel**. Each account card shows
+explicit choice follow **Settings → General → Default channel**. Each account card shows
 its launch channel. PBE has its own install folder, config and LCU lockfile;
 login sessions remain per profile.
 
 ## Settings sync
 
-Turn on **Sync settings**, then choose what to share across accounts:
+In **Settings → Shared settings**, turn on **Sync settings**, then choose what to share across accounts:
 
 - **Riot Client:** client preferences such as language, volume and UI.
 - **League of Legends:** hotkeys, video and audio from the selected source profile.

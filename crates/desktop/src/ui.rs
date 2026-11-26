@@ -6,6 +6,9 @@ use rune::{
 use serde_json::json;
 use std::collections::HashMap;
 
+mod settings;
+pub(crate) use settings::SettingsTab;
+
 const ACCENTS: [(&str, &str); 10] = [
     ("white", "#f0e6d2"),
     ("gold", "#c8aa6e"),
@@ -27,6 +30,7 @@ struct Theme {
     foreground: Color,
     muted: Color,
     accent: Color,
+    danger: Color,
     league: bool,
     fancy: bool,
     scale: f32,
@@ -37,9 +41,13 @@ fn color(value: &str) -> Color {
     rune::color::hex(value).expect("valid palette color")
 }
 
+fn ui_style(s: &Desktop) -> &str {
+    s.config("UIStyle").as_str().unwrap_or("league_client")
+}
+
 impl Theme {
     fn new(s: &Desktop) -> Self {
-        let style = s.config("UIStyle").as_str().unwrap_or("clean");
+        let style = ui_style(s);
         let league = style == "league_client";
         let accent = s.config("AccentColor").as_str().unwrap_or("white");
         let accent = ACCENTS
@@ -48,12 +56,13 @@ impl Theme {
             .map_or(ACCENTS[0].1, |item| item.1);
         Self {
             background: color(if league { "#010a13" } else { "#080808" }),
-            rail: color(if league { "#091428" } else { "#141414" }),
-            panel: color(if league { "#0a1420" } else { "#191919" }),
-            edge: color(if league { "#6c552d" } else { "#343434" }),
+            rail: color(if league { "#060f1c" } else { "#141414" }),
+            panel: color(if league { "#0b1927" } else { "#191919" }),
+            edge: color(if league { "#665437" } else { "#343434" }),
             foreground: color(if league { "#f0e6d2" } else { "#f7f7f7" }),
             muted: color(if league { "#a09b8c" } else { "#a9a9a9" }),
             accent: color(if league { "#c8aa6e" } else { accent }),
+            danger: color("#c4776b"),
             league,
             fancy: style == "fancy",
             scale: s
@@ -129,79 +138,64 @@ fn transition() -> Transition {
     Transition::offset(0.0, 12.0).combined(Transition::opacity())
 }
 
-fn header(prefix: &str, suffix: &str, t: &Theme) -> El {
-    row()
-        .gap(10.0)
-        .items_center()
-        .child(text(t.tr(prefix)).font(t.title(40.0)).color(t.foreground))
-        .child(text(t.tr(suffix)).font(t.title(40.0)).color(t.accent))
+fn heading(title: &str, t: &Theme) -> El {
+    col()
+        .gap(8.0)
+        .child(text(t.tr(title)).font(t.title(36.0)).color(t.foreground))
+        .child(el().size(52.0, 2.0).fill(t.accent))
+}
+
+fn primary(key: impl Into<String>, title: &str, t: &Theme) -> El {
+    button(key, title, t)
+        .gradient(t.accent.alpha(0.24), t.panel)
+        .border(1.0, t.accent)
+        .hover_fill(t.accent.alpha(0.33))
 }
 
 fn navigation(s: &Desktop, t: &Theme) -> El {
-    let mut rail = col()
-        .w(80.0)
-        .h_full()
-        .fill(t.rail)
+    let brand = row()
+        .gap(10.0)
         .items_center()
-        .padding(14.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], t.edge);
-    if let Some(a) = &s.assets {
-        rail = rail.child(picture(&a.logo, SurfaceFit::Fit).size(40.0, 40.0));
-    }
-    let mut controls = col().gap(13.0).items_center();
-    for (page, title, glyph, icon) in [
-        (
-            Page::Editor,
-            "Add account",
-            "+",
-            s.assets.as_ref().map(|a| &a.add),
-        ),
-        (
-            Page::Accounts,
-            "Accounts",
-            "⌂",
-            s.assets.as_ref().map(|a| &a.home),
-        ),
-        (
-            Page::Settings,
-            "Settings",
-            "⚙",
-            s.assets.as_ref().map(|a| &a.settings),
-        ),
-    ] {
-        let active = s.page == page;
-        let tint = if active { t.accent } else { t.foreground };
-        let content = icon.map_or_else(
-            || t.label(glyph, 28.0, tint),
-            |icon| {
-                picture(icon, SurfaceFit::Fit)
-                    .pixels_tint(tint)
-                    .size(30.0, 30.0)
-            },
-        );
-        controls = controls.child(
+        .children(
+            s.assets
+                .as_ref()
+                .map(|a| picture(&a.logo, SurfaceFit::Fit).size(36.0, 36.0)),
+        )
+        .child(text("Riot Switcher").font(t.title(20.0)).color(t.accent));
+    let links =
+        [(Page::Accounts, "Accounts"), (Page::Settings, "Settings")].map(|(page, title)| {
+            let active = s.page == page;
             button(title, title, t)
-                .size(48.0, 48.0)
+                .checked(active)
+                .h(44.0 + (t.scale - 1.0) * 16.0)
                 .fill(if active {
-                    t.accent.alpha(0.22)
+                    t.accent.alpha(0.09)
                 } else {
                     Color::TRANSPARENT
                 })
-                .border(
-                    1.0,
-                    if active {
-                        t.accent.alpha(0.50)
-                    } else {
-                        Color::TRANSPARENT
-                    },
+                .border_sides(
+                    [0.0, 0.0, 2.0, 0.0],
+                    if active { t.accent } else { Color::TRANSPARENT },
                 )
-                .child(content)
-                .on_press(move |s: &mut Desktop| s.show(page)),
-        );
-    }
-    rail.child(el().grow(1.0))
-        .child(controls)
+                .child(t.label(title, 16.0, if active { t.foreground } else { t.muted }))
+                .on_press(move |s: &mut Desktop| s.show(page))
+        });
+    row()
+        .w_full()
+        .padding(12.0)
+        .gap(18.0)
+        .items_center()
+        .fill(t.rail)
+        .border_sides([2.0, 0.0, 1.0, 0.0], t.edge)
+        .child(brand)
         .child(el().grow(1.0))
+        .children(links)
+        .child(
+            primary("Add account", "Add account", t)
+                .checked(s.page == Page::Editor)
+                .child(t.label("Add account", 16.0, t.foreground))
+                .on_press(|s: &mut Desktop| s.show(Page::Editor)),
+        )
 }
 
 fn accounts(s: &Desktop, t: &Theme) -> El {
@@ -212,24 +206,21 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
         .min_h(0.0)
         .gap(20.0)
         .transition(Transition::opacity())
-        .child(
-            col()
-                .gap(1.0)
-                .child(header("Riot", "Switcher", t))
-                .child(t.label(concat!("Ana · ", env!("CARGO_PKG_VERSION")), 15.0, t.muted)),
-        );
-    if t.league
-        && let Some(a) = &s.assets
-    {
-        page = page.child(picture(&a.divider, SurfaceFit::Fit).size(268.0, 12.0));
-    }
+        .child(heading("Accounts", t));
     if s.profiles().is_empty() && s.store.is_some() {
         return page.child(
             col()
                 .items_start()
                 .gap(13.0)
                 .child(t.label("No accounts yet", 19.0, t.muted))
-                .child(action("Add account", t, |s| s.show(Page::Editor))),
+                .child(
+                    t.label(
+                        "Add an account, then sign in once with Stay signed in checked.",
+                        15.0,
+                        t.muted,
+                    )
+                    .wrap(),
+                ),
         );
     }
     let cards = row()
@@ -242,12 +233,23 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             let active = s.config("LastRunningProfile").as_str() == Some(&profile.profile_name);
             let selected = s.selected == Some(index) || s.drop_target == Some(index);
             let pbe = profile.is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
-            let image = s.wallpapers.get(&profile.custom_background_image);
-            let card_height = 68.0 + (t.scale - 1.0) * 48.0;
+            let image = if t.league && profile.custom_background_image.is_empty() {
+                s.assets.as_ref().map(|a| &a.league_art)
+            } else {
+                s.wallpapers.get(&profile.custom_background_image)
+            };
+            let footer_height = 52.0 + (t.scale - 1.0) * 24.0;
+            let art_height = 106.0 + (t.scale - 1.0) * 12.0;
+            let launch_width = 86.0 + (t.scale - 1.0) * 48.0;
+            let channel_color = if pbe && t.league {
+                color("#92d6db")
+            } else {
+                t.accent
+            };
             let directory = profile.directory_name.clone();
-            let mut card = el()
+            let mut card = col()
                 .key(format!("profile-{}", profile.directory_name))
-                .size(229.0 + (t.scale - 1.0) * 84.0, card_height)
+                .size(254.0 + (t.scale - 1.0) * 106.0, art_height + footer_height)
                 .fill(t.panel)
                 .clip_rounded(if t.league { 0.0 } else { 4.0 })
                 .border(1.0, if active || selected { t.accent } else { t.edge })
@@ -262,23 +264,35 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             if t.fancy {
                 card = card.border_gradient(1.0, t.accent.alpha(0.85), t.edge);
             }
-            if let Some(image) = image {
-                card = card.child(
+            let art = el()
+                .w_full()
+                .h(art_height)
+                .clip_rounded(0.0)
+                .gradient(t.rail, t.panel)
+                .children(image.map(|image| {
                     picture(image, SurfaceFit::Fill)
                         .w_full()
                         .h_full()
                         .absolute(0.0, 0.0)
-                        .opacity(0.62),
+                }))
+                .child(
+                    el().w_full()
+                        .h_full()
+                        .absolute(0.0, 0.0)
+                        .gradient(Color::TRANSPARENT, t.background.alpha(0.72)),
+                )
+                .child(
+                    el().absolute(10.0, 10.0)
+                        .padding(5.0)
+                        .fill(t.background.alpha(0.90))
+                        .border(1.0, channel_color.alpha(0.65))
+                        .child(t.label(if pbe { "PBE" } else { "LIVE" }, 12.0, channel_color)),
                 );
-            }
             let info = col()
                 .key(format!("manage-{}", profile.directory_name))
-                .grow(1.0)
-                .min_w(0.0)
+                .w_full()
                 .h_full()
-                .justify_center()
-                .padding(9.0)
-                .gap(1.0)
+                .checked(selected)
                 .role("button")
                 .label(format!("Manage {}", profile.display_name()))
                 .focusable(true)
@@ -320,45 +334,57 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
                         }
                     }
                 })
+                .child(art)
                 .child(
-                    t.raw(profile.display_name(), 21.0, t.foreground)
+                    row()
                         .w_full()
-                        .truncate(),
-                )
-                .child(t.label(if pbe { "PBE" } else { "LIVE" }, 11.0, t.foreground));
+                        .h(footer_height)
+                        .items_center()
+                        .padding(10.0)
+                        .gap(6.0)
+                        .border_sides([1.0, 0.0, 0.0, 0.0], t.edge)
+                        .child(
+                            text(profile.display_name())
+                                .font(t.title(18.0))
+                                .color(t.foreground)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        )
+                        .child(el().w(launch_width)),
+                );
             let image = s
                 .assets
                 .as_ref()
                 .map(|a| if active { &a.stop } else { &a.play });
             let play = image.map_or_else(
-                || t.label(if active { "■" } else { "▷" }, 23.0, t.foreground),
-                |icon| picture(icon, SurfaceFit::Fit).size(20.0, 20.0),
+                || t.label(if active { "■" } else { "▷" }, 15.0, t.accent),
+                |icon| {
+                    picture(icon, SurfaceFit::Fit)
+                        .pixels_tint(t.accent)
+                        .size(14.0, 14.0)
+                },
             );
-            let play = el()
-                .key(format!("launch-{}", profile.directory_name))
-                .role("button")
-                .label(if active {
+            let launch = primary(
+                format!("launch-{}", profile.directory_name),
+                if active {
                     "Stop Riot Client"
                 } else {
                     "Launch Riot Client"
-                })
-                .focusable(true)
-                .size(51.0, card_height)
-                .center()
-                .fill(Color::BLACK.alpha(0.38))
-                .hover_fill(t.accent.alpha(0.33))
-                .motion(motion::SNAPPY)
-                .on_hover(|s: &mut Desktop| s.play(Cue::PlayHover))
-                .child(play)
-                .on_press(move |s: &mut Desktop| s.start_or_stop(index));
-            card.child(
-                row()
-                    .w_full()
-                    .h_full()
-                    .fill(Color::BLACK.alpha(0.32))
-                    .child(info)
-                    .child(play),
+                },
+                t,
             )
+            .pin(None, None, Some(8.0), Some(7.0))
+            .size(launch_width, footer_height - 15.0)
+            .on_hover(|s: &mut Desktop| s.play(Cue::PlayHover))
+            .child(
+                row().gap(5.0).items_center().child(play).child(
+                    t.label(if active { "Stop" } else { "Play" }, 14.0, t.foreground)
+                        .truncate(),
+                ),
+            )
+            .on_press(move |s: &mut Desktop| s.start_or_stop(index));
+            card.child(info).child(launch)
         }));
     page = page.child(
         col()
@@ -372,7 +398,9 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
         && let Some(profile) = s.profiles().get(index)
     {
         let mut actions = row()
+            .w_full()
             .gap(8.0)
+            .flex_wrap()
             .items_center()
             .child(action("Edit", t, move |s| s.edit(Some(index))))
             .child(action("Delete", t, move |s| {
@@ -429,7 +457,7 @@ fn input(
         .key(name)
         .label(t.tr(name))
         .w_full()
-        .min_h(if single { 42.0 } else { 64.0 })
+        .min_h(if single { 42.0 } else { 56.0 })
         .padding(8.0)
         .color(t.foreground)
         .fill(t.panel)
@@ -441,6 +469,7 @@ fn input(
 
 fn choice(title: &str, selected: bool, t: &Theme, set: impl Fn(&mut Desktop) + 'static) -> El {
     action(title, t, set)
+        .checked(selected)
         .border(1.0, if selected { t.accent } else { t.edge })
         .fill(if selected {
             t.accent.alpha(0.14)
@@ -458,24 +487,20 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             .map_or_else(String::new, crate::store::Store::next_account_name)
     };
     let current = s.editor.profile.use_pbe;
-    let channels = row()
-        .gap(8.0)
-        .items_center()
-        .child(t.label("Launch channel", 16.0, t.muted))
-        .children(
-            [
-                ("Default", None),
-                ("LIVE", Some(false)),
-                ("PBE", Some(true)),
-            ]
-            .into_iter()
-            .map(|(title, value)| {
-                choice(title, current == value, t, move |s| {
-                    s.editor.profile.use_pbe = value;
-                    s.play(Cue::Toggle);
-                })
-            }),
-        );
+    let channels = row().gap(8.0).flex_wrap().children(
+        [
+            ("Default", None),
+            ("LIVE", Some(false)),
+            ("PBE", Some(true)),
+        ]
+        .into_iter()
+        .map(|(title, value)| {
+            choice(title, current == value, t, move |s| {
+                s.editor.profile.use_pbe = value;
+                s.play(Cue::Toggle);
+            })
+        }),
+    );
     let pictures =
         row().w_full().flex_wrap().gap(8.0).children(
             assets::PRESETS.iter().zip(&s.thumbnails).enumerate().map(
@@ -504,10 +529,18 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                 },
             ),
         );
-    let content = col()
-        .w_full()
-        .max_w(1000.0)
-        .gap(13.0)
+    let details = col()
+        .w(344.0 + (t.scale - 1.0) * 54.0)
+        .padding(12.0)
+        .gap(6.0)
+        .fill(t.panel)
+        .border(1.0, t.edge)
+        .child(
+            text(t.tr("Account details"))
+                .font(t.title(19.0))
+                .color(t.accent),
+        )
+        .child(t.label("Account name", 15.0, t.foreground))
         .child(
             input(
                 "Account name",
@@ -518,6 +551,7 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             )
             .placeholder(automatic_name, t.muted),
         )
+        .child(t.label("Description", 15.0, t.foreground))
         .child(input(
             "Description",
             &s.editor.description,
@@ -525,12 +559,25 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             false,
             t,
         ))
-        .child(channels)
+        .child(t.label("Launch channel", 15.0, t.foreground))
+        .child(channels);
+    let art = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .fill(t.panel)
+        .border(1.0, t.edge)
+        .child(
+            text(t.tr("Card background"))
+                .font(t.title(19.0))
+                .color(t.accent),
+        )
         .child(
             row()
                 .gap(8.0)
+                .flex_wrap()
                 .items_center()
-                .child(t.label("Card background", 16.0, t.muted))
                 .child(choice(
                     "Default image",
                     s.editor.upload.is_none()
@@ -566,11 +613,19 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                 ),
         )
         .child(pictures);
-    let content = if let Some(upload) = &s.editor.upload {
-        content.child(picture(&upload.preview, SurfaceFit::Fill).size(230.0, 95.0))
-    } else {
-        content
-    };
+    let art = art.children(
+        s.editor
+            .upload
+            .as_ref()
+            .map(|upload| picture(&upload.preview, SurfaceFit::Fill).size(230.0, 95.0)),
+    );
+    let content = row()
+        .w_full()
+        .max_w(1100.0)
+        .gap(14.0)
+        .items_start()
+        .child(details)
+        .child(art);
     col()
         .key("editor-page")
         .h_full()
@@ -578,13 +633,12 @@ fn editor(s: &Desktop, t: &Theme) -> El {
         .min_h(0.0)
         .gap(18.0)
         .transition(transition())
-        .child(header(
+        .child(heading(
             if s.editor.existing.is_some() {
-                "Edit"
+                "Edit account"
             } else {
-                "Add"
+                "Add account"
             },
-            "account",
             t,
         ))
         .child(
@@ -592,284 +646,23 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
+                .scroll_edge_fade(14.0)
                 .child(content),
         )
         .child(
             row()
+                .w_full()
+                .max_w(1100.0)
+                .justify_end()
                 .gap(8.0)
                 .child(action("Cancel", t, |s| {
                     s.dismiss();
                 }))
-                .child(action("Save account", t, Desktop::save_editor)),
-        )
-}
-
-fn settings(s: &Desktop, t: &Theme) -> El {
-    let default_pbe = s.config("UsePbe").as_bool().unwrap_or(false);
-    let audio = s.config("AppAudioEnabled").as_bool().unwrap_or(true);
-    let style = s.config("UIStyle").as_str().unwrap_or("clean");
-    let accent = s.config("AccentColor").as_str().unwrap_or("white");
-    let location = s
-        .config("RiotClientLocation")
-        .as_str()
-        .unwrap_or("No folder selected");
-    let options = col()
-        .gap(15.0)
-        .w_full()
-        .max_w(880.0)
-        .child(t.label("Riot Client location", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(10.0)
-                .items_center()
                 .child(
-                    button("select-riot-client", "Browse folders", t)
-                        .child(t.label("Browse folders", 15.0, t.foreground))
-                        .on_press_tx(pick_client),
-                )
-                .child(t.raw(location, 14.0, t.muted)),
-        )
-        .child(t.label("Default channel", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(8.0)
-                .child(choice("LIVE", !default_pbe, t, |s| {
-                    s.set_config("UsePbe", json!(false))
-                }))
-                .child(choice("PBE", default_pbe, t, |s| {
-                    s.set_config("UsePbe", json!(true))
-                })),
-        )
-        .child(t.label("App audio", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(8.0)
-                .child(choice("On", audio, t, |s| {
-                    s.set_config("AppAudioEnabled", json!(true));
-                    s.play(Cue::Toggle);
-                }))
-                .child(choice("Off", !audio, t, |s| {
-                    s.set_config("AppAudioEnabled", json!(false))
-                })),
-        )
-        .child(t.label("Appearance", 17.0, t.foreground))
-        .child(
-            row().gap(8.0).children(
-                [
-                    ("Clean", "clean"),
-                    ("Fancy", "fancy"),
-                    ("League Client", "league_client"),
-                ]
-                .into_iter()
-                .map(|(title, value)| {
-                    choice(title, style == value, t, move |s| {
-                        s.set_config("UIStyle", json!(value))
-                    })
-                }),
-            ),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .flex_wrap()
-                .children(ACCENTS.into_iter().map(|(key, tint)| {
-                    button(key, key, t)
-                        .size(34.0, 34.0)
-                        .fill(color(tint))
-                        .border(2.0, if accent == key { t.foreground } else { t.edge })
-                        .on_press(move |s: &mut Desktop| s.set_config("AccentColor", json!(key)))
-                })),
-        )
-        .child(t.label("Window", 17.0, t.foreground))
-        .child(toggle(s, t, "Close to tray", "CloseToTray", false))
-        .child(toggle(s, t, "Appear offline", "AppearOffline", false))
-        .child(toggle(s, t, "Check for updates", "CheckForUpdates", true))
-        .child(t.label("Window size", 15.0, t.muted))
-        .child(
-            row().gap(8.0).flex_wrap().children(
-                [
-                    (1280, 720),
-                    (1600, 900),
-                    (1920, 1080),
-                    (2560, 1080),
-                    (3440, 1440),
-                    (3840, 1600),
-                    (5120, 1440),
-                    (5120, 2160),
-                ]
-                .into_iter()
-                .map(|(w, h)| {
-                    let title = format!("{w} × {h}");
-                    button(title.clone(), &title, t)
-                        .child(t.label(title, 15.0, t.foreground))
-                        .on_press_tx(move |_: &mut Desktop, tx| {
-                            tx.resize_window((w as f32, h as f32))
-                        })
-                }),
-            ),
-        )
-        .child(appearance(s, t))
-        .child(t.label("Shared settings", 17.0, t.foreground))
-        .child(toggle(
-            s,
-            t,
-            "Sync settings",
-            "SyncSettingsEnabled",
-            [
-                "SyncGameSettings",
-                "SyncRiotClientSettings",
-                "SyncTftSettings",
-                "SyncValorantSettings",
-            ]
-            .into_iter()
-            .any(|key| s.config(key).as_bool().unwrap_or(false)),
-        ))
-        .child(toggle(
-            s,
-            t,
-            "Riot Client preferences",
-            "SyncRiotClientSettings",
-            false,
-        ))
-        .child(toggle(
-            s,
-            t,
-            "League of Legends preferences",
-            "SyncGameSettings",
-            false,
-        ))
-        .child(league_source_options(s, t))
-        .child(toggle(s, t, "TFT video", "SyncTftSettings", false))
-        .child(toggle(
-            s,
-            t,
-            "VALORANT video",
-            "SyncValorantSettings",
-            false,
-        ))
-        .child(t.label("Account backups", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(8.0)
-                .child(
-                    button("export-backup", "Export backup", t)
-                        .child(t.label("Export backup", 15.0, t.foreground))
-                        .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, true)),
-                )
-                .child(
-                    button("import-backup", "Restore backup", t)
-                        .child(t.label("Restore backup", 15.0, t.foreground))
-                        .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, false)),
+                    primary("Save account", "Save account", t)
+                        .child(t.label("Save account", 15.0, t.foreground))
+                        .on_press(Desktop::save_editor),
                 ),
-        )
-        .child(t.label("Maintenance", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(8.0)
-                .flex_wrap()
-                .child(action("Clean logs", t, Desktop::clean_logs))
-                .child(action("Start Vanguard", t, |s| s.change_vanguard(true)))
-                .child(action("Stop Vanguard", t, |s| s.change_vanguard(false)))
-                .child(action("Delete all profiles", t, |s| {
-                    if s.operation.is_none() && !s.profiles().is_empty() {
-                        s.delete_confirmation = Some(Deletion::All);
-                    }
-                })),
-        );
-    col()
-        .key("settings-page")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .gap(18.0)
-        .transition(transition())
-        .child(header("Settings", "", t))
-        .child(
-            col()
-                .w_full()
-                .min_h(0.0)
-                .grow(1.0)
-                .scroll(ScrollSpec::default())
-                .child(options),
-        )
-}
-
-fn appearance(s: &Desktop, t: &Theme) -> El {
-    let locale = s.config("SelectedLanguage").as_str().unwrap_or("en_US");
-    col()
-        .gap(10.0)
-        .child(t.label("Language", 17.0, t.foreground))
-        .child(
-            row()
-                .gap(8.0)
-                .flex_wrap()
-                .children(language::LANGUAGES.into_iter().map(|(value, title)| {
-                    choice(title, locale == value, t, move |s| {
-                        s.set_config("SelectedLanguage", json!(value))
-                    })
-                })),
-        )
-        .child(t.label("Text size", 17.0, t.foreground))
-        .child(
-            row().gap(8.0).flex_wrap().children(
-                [1.0_f32, 1.15, 1.25, 1.5, 1.75, 2.0]
-                    .into_iter()
-                    .map(|value| {
-                        choice(
-                            &format!("{:.0}%", value * 100.0),
-                            t.scale == value,
-                            t,
-                            move |s| s.set_config("TextScale", json!(value)),
-                        )
-                    }),
-            ),
-        )
-}
-
-fn toggle(s: &Desktop, t: &Theme, title: &str, key: &'static str, default: bool) -> El {
-    let enabled = s.config(key).as_bool().unwrap_or(default);
-    button(key, title, t)
-        .role("switch")
-        .checked(enabled)
-        .child(t.label(
-            format!("{title} · {}", if enabled { "On" } else { "Off" }),
-            15.0,
-            t.foreground,
-        ))
-        .on_press(move |s: &mut Desktop| {
-            s.set_config(key, json!(!enabled));
-            if key == "CheckForUpdates" && !enabled {
-                s.check_updates();
-            }
-            s.play(Cue::Toggle);
-        })
-}
-
-fn league_source_options(s: &Desktop, t: &Theme) -> El {
-    let selected = s
-        .store
-        .as_ref()
-        .and_then(crate::preferences::source_profile)
-        .map(|profile| profile.directory_name.as_str());
-    col()
-        .gap(6.0)
-        .child(t.label("League settings source", 15.0, t.muted))
-        .child(
-            row()
-                .gap(6.0)
-                .flex_wrap()
-                .children(s.profiles().iter().map(|profile| {
-                    let dir = profile.directory_name.clone();
-                    choice(
-                        &profile.profile_name,
-                        selected == Some(dir.as_str()),
-                        t,
-                        move |s| {
-                            s.set_config("SharedSettingsSourceDirectory", json!(dir));
-                            s.play(Cue::Toggle);
-                        },
-                    )
-                })),
         )
 }
 
@@ -936,7 +729,7 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
         .modal(true, |s: &mut Desktop| {
             s.dismiss();
         })
-        .w(430.0)
+        .w(430.0 + (t.scale - 1.0) * 140.0)
         .padding(22.0)
         .gap(12.0)
         .fill(t.panel)
@@ -1009,26 +802,30 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
     let page = match s.page {
         Page::Accounts => accounts(s, &t),
         Page::Editor => editor(s, &t),
-        Page::Settings => settings(s, &t),
+        Page::Settings => settings::view(s, &t),
     };
     let content = col()
         .grow(1.0)
-        .h_full()
+        .w_full()
         .min_w(0.0)
         .min_h(0.0)
-        .padding(30.0)
+        .padding(22.0)
+        .child(page);
+    let footer = row()
+        .w_full()
+        .min_h(36.0)
+        .padding(8.0)
+        .items_center()
         .gap(12.0)
-        .child(col().grow(1.0).min_h(0.0).child(page));
-    let content = if s.status.is_empty() {
-        content
-    } else {
-        content.child(t.label(&s.status, 15.0, t.accent).wrap())
-    };
-    let content = if s.config("CheckForUpdates").as_bool().unwrap_or(true)
+        .fill(t.rail)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.edge)
+        .child(t.raw(&s.status, 14.0, t.accent).grow(1.0).min_w(0.0).wrap())
+        .child(t.raw(concat!("v", env!("CARGO_PKG_VERSION")), 12.0, t.muted));
+    let footer = if s.config("CheckForUpdates").as_bool().unwrap_or(true)
         && let Some(version) = &s.latest_version
     {
         let title = format!("Update available ({version})");
-        content.child(
+        footer.child(
             button("release-notice", &title, &t)
                 .child(t.label(title, 14.0, t.foreground))
                 .on_press_tx(|s: &mut Desktop, tx| {
@@ -1040,7 +837,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 }),
         )
     } else {
-        content
+        footer
     };
     let mut root = el()
         .key("desktop")
@@ -1058,6 +855,28 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
     if t.league
         && let Some(a) = &s.assets
     {
+        if s.page == Page::Accounts {
+            root = root.child(
+                el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+                    .w(880.0)
+                    .child(
+                        picture(&a.league_art, SurfaceFit::Fill)
+                            .w_full()
+                            .h_full()
+                            .opacity(0.48),
+                    )
+                    .child(el().w_full().h_full().absolute(0.0, 0.0).linear_gradient(
+                        90.0,
+                        [(0.0, t.background), (0.85, t.background.alpha(0.08))],
+                    ))
+                    .child(
+                        el().w_full()
+                            .h_full()
+                            .absolute(0.0, 0.0)
+                            .gradient(t.background.alpha(0.02), t.background.alpha(0.87)),
+                    ),
+            );
+        }
         root = root.child(
             picture(&a.pattern, SurfaceFit::Fill)
                 .absolute(0.0, 0.0)
@@ -1067,11 +886,12 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
         );
     }
     root = root.child(
-        row()
+        col()
             .w_full()
             .h_full()
             .child(navigation(s, &t))
-            .child(content),
+            .child(content)
+            .child(footer),
     );
     if let Some(deletion) = s.delete_confirmation {
         let message = match deletion {
@@ -1097,7 +917,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 s.dismiss();
             })
             .padding(22.0)
-            .w(375.0)
+            .w(375.0 + (t.scale - 1.0) * 150.0)
             .gap(13.0)
             .transition(Transition::scale(0.94).combined(Transition::opacity()))
             .fill(t.panel)
@@ -1111,7 +931,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                     .child(action("Cancel", &t, |s| {
                         s.dismiss();
                     }))
-                    .child(action(title, &t, Desktop::delete_selected)),
+                    .child(action(title, &t, Desktop::delete_selected).border(1.0, t.danger)),
             );
         root = root.child(
             el().key("delete-scrim")

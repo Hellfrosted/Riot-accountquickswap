@@ -123,6 +123,7 @@ impl Editor {
 struct Desktop {
     store: Option<Store>,
     page: Page,
+    settings_tab: ui::SettingsTab,
     editor: Editor,
     selected: Option<usize>,
     card_bounds: HashMap<String, [f32; 4]>,
@@ -186,6 +187,7 @@ impl Desktop {
         Self {
             store,
             page: Page::Accounts,
+            settings_tab: ui::SettingsTab::default(),
             editor: Editor::new(None, Profile::empty()),
             selected: None,
             card_bounds: HashMap::new(),
@@ -217,7 +219,7 @@ impl Desktop {
             .prefix("riot-switcher-preview-")
             .tempdir()?;
         let mut store = Store::open(data.path().to_owned())?;
-        for (name, pbe, background) in [("Example Live", false, 0), ("Example PBE", true, 1)] {
+        for (name, pbe, background) in [("Example Live", false, 12), ("Example PBE", true, 17)] {
             let mut profile = Profile::empty();
             profile.profile_name = name.into();
             profile.use_pbe = Some(pbe);
