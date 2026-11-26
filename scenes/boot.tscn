@@ -205,7 +205,7 @@ grow_vertical = 2
 theme_override_colors/font_color = Color(0.627451, 0.607843, 0.54902, 1)
 theme_override_fonts/font = ExtResource("4_fbohu")
 theme_override_font_sizes/font_size = 13
-text = "usually on C/Riot Games/Riot Client"
+text = "Usually C:\\Riot Games\\Riot Client"
 horizontal_alignment = 1
 
 [node name="Button" type="Button" parent="Control" unique_id=1442546010]
@@ -224,11 +224,11 @@ grow_vertical = 2
 mouse_default_cursor_shape = 2
 theme_override_fonts/font = ExtResource("3_j20pb")
 theme_override_font_sizes/font_size = 14
-text = "browser"
+text = "Browse"
 
 [node name="FileDialog" type="FileDialog" parent="Control" unique_id=318818388]
 title = "Open a Directory"
-ok_button_text = "Select Current Folder"
+ok_button_text = "Select folder"
 file_mode = 2
 access = 2
 use_native_dialog = true
@@ -249,7 +249,7 @@ grow_vertical = 2
 theme_override_colors/font_color = Color(0.909804, 0.25098, 0.341176, 1)
 theme_override_fonts/font = ExtResource("4_fbohu")
 theme_override_font_sizes/font_size = 12
-text = "u dont selected the right folder, please verify if is \"Riot Client \""
+text = "Select the folder containing RiotClientServices.exe."
 horizontal_alignment = 1
 
 [node name="lang" type="Control" parent="Control" unique_id=698248422]

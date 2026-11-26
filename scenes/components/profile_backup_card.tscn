@@ -172,7 +172,7 @@ offset_bottom = 41.0
 theme_override_colors/font_color = Color(0.9412, 0.902, 0.8235, 1)
 theme_override_fonts/font = ExtResource("2_bold")
 theme_override_font_sizes/font_size = 20
-text = "Backup Profiles"
+text = "Profile backups"
 
 [node name="export_button" type="Button" parent="Panel" unique_id=953102265]
 layout_mode = 0
@@ -217,10 +217,10 @@ offset_bottom = 110.0
 theme_override_colors/font_color = Color(0.6275, 0.6078, 0.549, 1)
 theme_override_fonts/font = ExtResource("3_body")
 theme_override_font_sizes/font_size = 13
-text = "Password-protected backup of your profiles and login sessions. Keep it private."
+text = "Password-protected backups include login sessions. Keep them private."
 
 [node name="export_dialog" type="FileDialog" parent="." unique_id=1649549224]
-title = "Export Backup"
+title = "Export backup"
 size = Vector2i(650, 450)
 ok_button_text = "Export"
 access = 2
@@ -228,7 +228,7 @@ filters = PackedStringArray("*.zip ; RiotSwitcher Backup (*.zip)")
 use_native_dialog = true
 
 [node name="import_dialog" type="FileDialog" parent="." unique_id=1635776629]
-title = "Open a File"
+title = "Choose a backup"
 size = Vector2i(650, 450)
 ok_button_text = "Import"
 file_mode = 0

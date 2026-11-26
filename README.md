@@ -38,20 +38,27 @@ Riot Switcher uses a standard resizable Windows window. Drag any edge or corner
 to choose a practical size; the app remembers the last window size when it
 reopens. Settings → Window size also keeps 16:9, 21:9 and 32:9 presets as quick
 shortcuts, including **3440 × 1440**, 2560 × 1080, 3840 × 1600 and 5120 × 2160.
-The interface scales from a 1280 × 720 reference size.
+The interface scales from a 1280 × 720 reference size. On large windows it adds
+columns instead of continuing to enlarge the cards.
 
 ## PBE (Public Beta Environment)
 
-PBE is supported. Pick **League of Legends (PBE)** when creating a profile, or
-toggle **Use PBE** when editing one. Existing profiles without an explicit
-choice follow the global **PBE by default** setting in Settings. PBE uses its
-own install folder, config and LCU lockfile; login sessions remain per profile.
+Choose **LIVE** or **PBE** when adding or editing an account. Profiles without an
+explicit choice follow **Settings → Default channel**. Each account card shows
+its launch channel. PBE has its own install folder, config and LCU lockfile;
+login sessions remain per profile.
 
 ## Settings sync
 
-- **Game settings** shares League hotkeys/video/audio across profiles.
-- **Riot Client settings** shares the client's own preferences (language,
-  volume, UI). Login sessions and tokens are *never* shared.
+Turn on **Sync settings**, then choose what to share across accounts:
+
+- **Riot Client:** client preferences such as language, volume and UI.
+- **League of Legends:** hotkeys, video and audio from the selected source profile.
+- **TFT:** video settings from the standalone Windows client.
+- **VALORANT:** video settings from the Windows machine-level config only. Account-specific settings, crosshairs and keybinds are not copied.
+
+TFT and VALORANT sync skips unavailable files and running games. Login sessions
+and tokens are never shared.
 
 ## Close to tray and updates
 

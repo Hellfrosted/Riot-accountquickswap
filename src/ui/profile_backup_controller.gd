@@ -34,7 +34,7 @@ func _ready() -> void:
 		desc_lbl.add_theme_font_override("font", FONT_BODY)
 		desc_lbl.add_theme_font_size_override("font_size", 13)
 		desc_lbl.add_theme_color_override("font_color", Color(0.6275, 0.6078, 0.549, 1.0))
-		desc_lbl.text = tr("Password-protected backup of your profiles and login sessions. Keep it private.")
+		desc_lbl.text = tr("Password-protected backups include login sessions. Keep them private.")
 
 	if _export_btn:
 		_export_btn.offset_top = 46.0
@@ -148,7 +148,7 @@ func _on_export_finished(res: Dictionary) -> void:
 	_set_buttons_enabled(true)
 
 	if res.get("success", false):
-		var msg: String = tr("Exported %d profile(s) successfully!") % res.get("profile_count", 0)
+		var msg: String = tr("Profiles exported: %d") % res.get("profile_count", 0)
 		if _progress_modal:
 			_progress_modal.finish_success(msg)
 	else:
@@ -214,7 +214,7 @@ func _on_import_finished(res: Dictionary) -> void:
 		# Reload on the main thread so the home grid repopulates immediately.
 		var loaded: Array = ProfileManager.load_profiles_data()
 		var count: int = loaded.size()
-		var msg: String = tr("Imported %d profile(s) successfully!") % count
+		var msg: String = tr("Profiles imported: %d") % count
 		if _progress_modal:
 			_progress_modal.finish_success(msg)
 		if _status_label:

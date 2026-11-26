@@ -56,7 +56,7 @@ func _ready() -> void:
 	_valorant_rank.position = Vector2(540.0, 408.0)
 	_valorant_rank.custom_minimum_size.x = 250.0
 	_valorant_rank.placeholder_text = "VALORANT rank (optional)"
-	_valorant_rank.tooltip_text = "Enter your own rank to show it on the account card. It is not fetched automatically."
+	_valorant_rank.tooltip_text = "Set the rank shown on the profile card. It does not update automatically."
 	_valorant_rank.max_length = 24
 	_panel.add_child(_valorant_rank)
 
@@ -150,14 +150,24 @@ func _ensure_modal_layout_and_backgrounds() -> void:
 	var bg_select := _panel.get_node_or_null("bg_select") as Control if _panel else null
 	if bg_select:
 		bg_select.offset_bottom = 420.0
-	_backgrounds_container.offset_bottom = 262.0
+	var picker := ScrollContainer.new()
+	picker.name = "PresetScroll"
+	picker.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	picker.follow_focus = true
+	var picker_parent := _backgrounds_container.get_parent()
+	picker_parent.add_child(picker)
+	picker.position = _backgrounds_container.position
+	picker.size = Vector2(436, 218)
+	_backgrounds_container.reparent(picker, false)
+	_backgrounds_container.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_backgrounds_container.custom_minimum_size = Vector2(416, ceilf(ProfileBackgrounds.COUNT / 4.0) * 40.0)
 	var upload_node := _panel.get_node_or_null("upload_custom_bg") as Control if _panel else null
 	if upload_node:
 		upload_node.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		upload_node.offset_left = 46.0
-		upload_node.offset_top = 452.0
+		upload_node.offset_top = 440.0
 		upload_node.offset_right = 462.0
-		upload_node.offset_bottom = 500.0
+		upload_node.offset_bottom = 488.0
 		upload_node.custom_minimum_size = Vector2(416.0, 48.0)
 		upload_node.size = Vector2(416.0, 48.0)
 
@@ -467,7 +477,7 @@ func _on_upload_button_pressed() -> void:
 func _on_file_selected(path: String) -> void:
 	var extension := path.get_extension().to_lower()
 	if not extension in ALLOWED_EXTENSIONS:
-		_show_error("Invalid file format. Use PNG, JPG, or WEBP.")
+		_show_error("Use a PNG, JPG, or WebP image.")
 		return
 
 	var typed_name := _name_input.text.strip_edges()
@@ -476,7 +486,7 @@ func _on_file_selected(path: String) -> void:
 	var destination_path := AppPaths.BACKGROUNDS_DIR.path_join(file_name)
 
 	if DirAccess.copy_absolute(path, destination_path) != OK:
-		_show_error("Could not save custom background image.")
+		_show_error("Could not save the background image.")
 		return
 
 	_current_bg_path = destination_path
@@ -513,7 +523,7 @@ func _on_save_pressed() -> void:
 	var new_name := _name_input.text.strip_edges()
 
 	if new_name.is_empty():
-		_show_error("Profile name cannot be empty.")
+		_show_error("Enter a profile name.")
 		return
 
 	if new_name != old_name and profile_manager.has_profile(new_name):
@@ -534,7 +544,7 @@ func _on_save_pressed() -> void:
 	)
 
 	if not success:
-		_show_error("Failed to update profile. Please try again.")
+		_show_error("Could not save changes. Try again.")
 		return
 
 	profile_edited.emit(old_name, new_name)

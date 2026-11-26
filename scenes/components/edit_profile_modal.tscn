@@ -271,9 +271,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -440.0
-offset_top = -270.0
+offset_top = -260.0
 offset_right = 440.0
-offset_bottom = 270.0
+offset_bottom = 260.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_modal_panel")
@@ -287,7 +287,7 @@ offset_bottom = 76.0
 theme_override_colors/font_color = Color(0.9412, 0.902, 0.8235, 1)
 theme_override_fonts/font = ExtResource("2_raleway_bold")
 theme_override_font_sizes/font_size = 32
-text = "EDIT PROFILE"
+text = "Edit profile"
 
 [node name="profile_name" type="Control" parent="Panel" unique_id=421910262]
 anchors_preset = 0
@@ -378,12 +378,12 @@ offset_bottom = 360.0
 
 [node name="Label" type="Label" parent="Panel/bg_select" unique_id=846933553]
 layout_mode = 0
-offset_right = 150.0
+offset_right = 240.0
 offset_bottom = 23.0
 theme_override_colors/font_color = Color(0.7843, 0.6667, 0.4314, 1)
 theme_override_fonts/font = ExtResource("2_raleway_bold")
 theme_override_font_sizes/font_size = 13
-text = "Choose your bg"
+text = "Choose your background"
 
 [node name="backgrounds" type="Control" parent="Panel/bg_select" unique_id=885957197]
 anchors_preset = 0
@@ -760,9 +760,9 @@ flat = true
 custom_minimum_size = Vector2(416, 48)
 anchors_preset = 0
 offset_left = 46.0
-offset_top = 452.0
+offset_top = 440.0
 offset_right = 462.0
-offset_bottom = 500.0
+offset_bottom = 488.0
 
 [node name="bar_bg" type="Panel" parent="Panel/upload_custom_bg" unique_id=1888491008]
 custom_minimum_size = Vector2(416, 48)
@@ -780,7 +780,7 @@ offset_bottom = 48.0
 theme_override_colors/font_color = Color(0.7843, 0.6667, 0.4314, 1)
 theme_override_fonts/font = ExtResource("2_raleway_bold")
 theme_override_font_sizes/font_size = 13
-text = "Upload custom image "
+text = "Custom image"
 vertical_alignment = 1
 
 [node name="browser_button" type="Button" parent="Panel/upload_custom_bg" unique_id=173369636]
@@ -797,7 +797,7 @@ theme_override_font_sizes/font_size = 12
 theme_override_styles/normal = SubResource("StyleBoxFlat_browser_btn")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_browser_hover")
 theme_override_styles/hover = SubResource("StyleBoxFlat_browser_hover")
-text = "BROWSE"
+text = "Browse"
 
 [node name="preview" type="Control" parent="Panel" unique_id=2053533187]
 anchors_preset = 0
@@ -854,17 +854,16 @@ grow_vertical = 2
 theme_override_colors/font_color = Color(1, 0.28, 0.35, 1)
 theme_override_fonts/font = ExtResource("3_raleway_light")
 theme_override_font_sizes/font_size = 13
-text = "Error message here"
 horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="actions" type="HBoxContainer" parent="Panel" unique_id=453245029]
 layout_mode = 0
 offset_left = 540.0
-offset_top = 464.0
+offset_top = 452.0
 offset_right = 834.0
-offset_bottom = 500.0
-theme_override_constants/separation = 12
+offset_bottom = 488.0
+theme_override_constants/separation = 8
 alignment = 2
 
 [node name="cancel_button" type="Button" parent="Panel/actions" unique_id=2999799]
@@ -894,7 +893,7 @@ theme_override_styles/hover = SubResource("StyleBoxFlat_cancel_hover")
 text = "Save"
 
 [node name="FileDialog" type="FileDialog" parent="." unique_id=34446097]
-title = "Open a File"
+title = "Choose a background image"
 size = Vector2i(650, 450)
 ok_button_text = "Open"
 file_mode = 0

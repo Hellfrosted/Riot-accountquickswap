@@ -382,7 +382,7 @@ func _ensure_layout_and_backgrounds() -> void:
 		for caption in ["Label", "Label2"]:
 			creation_node.get_node(caption).queue_free()
 		_launch_picker = LaunchPicker.new()
-		_launch_picker.position.y = -13.0
+		_launch_picker.position.y = 5.0
 		creation_node.add_child(_launch_picker)
 
 		if _create_button:
@@ -759,7 +759,7 @@ func _update_description_preview() -> void:
 
 func _on_create_button_pressed() -> void:
 	if not profile_manager:
-		_show_error("Internal error: Profile Manager not available.")
+		_show_error("Profile manager unavailable.")
 		return
 
 	var raw_typed := _name_input.text.strip_edges()
@@ -768,17 +768,17 @@ func _on_create_button_pressed() -> void:
 	var description := _description_input.text.strip_edges() if _description_input else ""
 
 	if not _preview_background.texture:
-		_show_error("Please select or upload a background image!")
+		_show_error("Choose or upload a background image.")
 		return
 	if profile_manager.has_profile(profile_name):
-		_show_error("Profile name '%s' already exists!" % profile_name)
+		_show_error("A profile named '%s' already exists." % profile_name)
 		return
 
 	_hide_error()
 	var background_path := _resolve_background_path()
 	var use_pbe := bool(_launch_picker.selected_pbe())
 	if not profile_manager.add_profile(profile_name, background_path, has_custom_name, description, use_pbe):
-		_show_error("Failed to create profile! Check logs.")
+		_show_error("Could not create profile. Check the logs.")
 		return
 
 	reset_form()
@@ -805,7 +805,7 @@ func _on_browse_button_pressed() -> void:
 func _on_file_selected(path: String) -> void:
 	var extension := path.get_extension().to_lower()
 	if not extension in ALLOWED_EXTENSIONS:
-		_show_error("Invalid file type. Please use PNG, JPG, or WEBP.")
+		_show_error("Use a PNG, JPG, or WebP image.")
 		return
 
 	var typed_name := _name_input.text.strip_edges()
@@ -814,12 +814,12 @@ func _on_file_selected(path: String) -> void:
 	var destination_path := AppPaths.BACKGROUNDS_DIR.path_join(file_name)
 
 	if DirAccess.copy_absolute(path, destination_path) != OK:
-		_show_error("Could not save custom background image.")
+		_show_error("Could not save the background image.")
 		return
 
 	var image := Image.load_from_file(destination_path)
 	if not image:
-		_show_error("Failed to load saved custom image.")
+		_show_error("Could not load the saved image.")
 		_current_custom_bg_path = ""
 		_current_custom_file_label = ""
 		return

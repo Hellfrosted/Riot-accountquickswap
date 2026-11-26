@@ -1,7 +1,7 @@
 class_name SharedSettingsController
 extends Control
 
-# Settings row for shared game settings: a toggle that enables sharing and a dropdown to pick the source profile - the one whose hotkeys/graphics every account will use.
+# One master switch, product choices, and the League source profile.
 
 const CONFIG_KEY_ENABLED := "SyncGameSettings"
 const CONFIG_KEY_SOURCE_DIR := "SharedSettingsSourceDirectory"
@@ -11,15 +11,29 @@ const CONFIG_KEY_SOURCE_NAME_LEGACY := "SharedSettingsSourceProfile"
 @onready var _dropdown: OptionButton = $Panel/OptionButton if has_node("Panel/OptionButton") else null
 
 var _lock_timer: Timer = null
-var _lock_tween: Tween = null
+var _master: CheckButton
+var _product_switches: Array[CheckButton] = []
 var _is_locked_by_game: bool = false
+var _operation_busy := false
 
 
 func _ready() -> void:
 	if not _check_button or not _dropdown:
 		printerr("SharedSettings: Missing CheckButton or OptionButton node.")
 		return
-	_check_button.button_pressed = bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, Constants.DEFAULT_SYNC_GAME_SETTINGS))
+	_master = CheckButton.new()
+	_master.text = "Across accounts"
+	_master.set_pressed_no_signal(SettingsSync.master_enabled())
+	_master.toggled.connect(_on_master_toggled)
+	$Panel.add_child(_master)
+	$Panel.move_child(_master, _check_button.get_index())
+	_add_product_switch("Riot Client", RiotClientSettingsSync.CONFIG_KEY_ENABLED)
+	_add_product_switch("TFT · video", SettingsSync.TFT_KEY)
+	_add_product_switch("VALORANT · video", SettingsSync.VALORANT_KEY)
+	_check_button.text = "League of Legends"
+	_check_button.tooltip_text = "Uses the chosen profile’s League settings."
+	_dropdown.tooltip_text = "League source profile"
+	_check_button.button_pressed = bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, false))
 	_check_button.toggled.connect(_on_toggled)
 	_dropdown.item_selected.connect(_on_profile_selected)
 	ProfileManager.profiles_updated.connect(_refresh_profiles)
@@ -35,11 +49,36 @@ func _ready() -> void:
 	_update_game_running_lock()
 
 
+func _add_product_switch(label: String, key: String) -> void:
+	var button := CheckButton.new()
+	button.text = label
+	button.set_pressed_no_signal(bool(ConfigManager.get_value(key, false)))
+	button.toggled.connect(func(pressed: bool) -> void:
+		if not ConfigManager.set_value_and_save(key, pressed):
+			button.set_pressed_no_signal(not pressed)
+	)
+	$Panel.add_child(button)
+	$Panel.move_child(button, _check_button.get_index())
+	_product_switches.append(button)
+
+
+func _on_master_toggled(pressed: bool) -> void:
+	if not ConfigManager.set_value_and_save(SettingsSync.MASTER_KEY, pressed):
+		_master.set_pressed_no_signal(not pressed)
+		return
+	if _check_button.button_pressed:
+		_update_league_sync(pressed)
+
+
 func _on_toggled(pressed: bool) -> void:
 	if not ConfigManager.set_value_and_save(CONFIG_KEY_ENABLED, pressed):
-		printerr("[GameSettings] Failed to save '%s'." % CONFIG_KEY_ENABLED)
+		_check_button.set_pressed_no_signal(not pressed)
+		return
 	_update_dropdown_state()
+	_update_league_sync(SettingsSync.enabled(CONFIG_KEY_ENABLED))
 
+
+func _update_league_sync(pressed: bool) -> void:
 	var rc_loc: String = ConfigManager.get_value("RiotClientLocation", "")
 	var league_dir := LeagueSettingsSync.find_league_dir(rc_loc, bool(ConfigManager.get_value("UsePbe", false)))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
@@ -139,7 +178,7 @@ func _refresh_profiles() -> void:
 	else:
 		if selected_index >= 0:
 			_dropdown.select(selected_index)
-		elif bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, Constants.DEFAULT_SYNC_GAME_SETTINGS)):
+		elif SettingsSync.enabled(CONFIG_KEY_ENABLED):
 			# No source configured (or it was deleted) while sync is enabled: select the first profile so a source always exists.
 			_dropdown.select(0)
 			var first_dir: String = _dropdown.get_item_metadata(0)
@@ -152,12 +191,20 @@ func _refresh_profiles() -> void:
 
 
 func _update_dropdown_state() -> void:
-	if _is_locked_by_game:
-		_check_button.disabled = true
-		_dropdown.disabled = true
-		return
-	var enabled: bool = _check_button.button_pressed and _dropdown.item_count > 0 and not String(_dropdown.get_item_metadata(0)).is_empty()
-	_dropdown.disabled = not enabled
+	var enabled := SettingsSync.master_enabled()
+	_master.set_pressed_no_signal(enabled)
+	var locked := _is_locked_by_game or _operation_busy
+	_master.disabled = locked
+	for button in _product_switches:
+		button.disabled = locked or not enabled
+	_check_button.disabled = locked or not enabled
+	var has_source := _dropdown.item_count > 0 and not String(_dropdown.get_item_metadata(0)).is_empty()
+	_dropdown.disabled = _check_button.disabled or not _check_button.button_pressed or not has_source
+
+
+func set_operation_busy(busy: bool) -> void:
+	_operation_busy = busy
+	_update_game_running_lock()
 
 
 func _update_game_running_lock(_configs: Dictionary = {}) -> void:
@@ -165,26 +212,9 @@ func _update_game_running_lock(_configs: Dictionary = {}) -> void:
 		return
 
 	var last_running: String = ConfigManager.get_value("LastRunningProfile", "")
-	var is_running: bool = not last_running.is_empty()
-
-	if is_running == _is_locked_by_game:
-		return
-	_is_locked_by_game = is_running
-
-	if _lock_tween and _lock_tween.is_valid():
-		_lock_tween.kill()
-	_lock_tween = create_tween()
-
-	if _is_locked_by_game:
-		_check_button.disabled = true
-		_dropdown.disabled = true
-		_lock_tween.tween_property(self, "modulate:a", 0.45, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tooltip_text = tr("Settings are locked while a profile is running. Close the game to modify.")
-	else:
-		_check_button.disabled = false
-		_update_dropdown_state()
-		_lock_tween.tween_property(self, "modulate:a", 1.0, 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tooltip_text = ""
+	_is_locked_by_game = not last_running.is_empty()
+	tooltip_text = "Stop the active profile to change sync settings." if _is_locked_by_game else ""
+	_update_dropdown_state()
 
 
 func _find_profile_by_dir(dir_name: String) -> Dictionary:

@@ -95,6 +95,8 @@ func _ready() -> void:
 		profile_grid.activity_changed.connect(_on_session_activity)
 		profile_grid.operation_changed.connect(_on_session_operation_changed)
 		profile_grid.set_dependencies(ProfileManager, riot_client_location)
+		_scale_control_fonts(profile_grid, _applied_text_scale)
+		profile_grid.refresh_card_geometry.call_deferred()
 		profile_grid.edit_profile_requested.connect(_on_edit_profile_requested)
 
 	if not ProfileManager.profiles_updated.is_connected(_on_profiles_updated):
@@ -107,6 +109,10 @@ func _ready() -> void:
 	_set_version_label()
 	if home_view:
 		home_view.resized.connect(_layout_home_header)
+		var account_scroll := $home/AccountScroll as ScrollContainer
+		account_scroll.resized.connect(_layout_account_columns)
+		account_scroll.get_v_scroll_bar().visibility_changed.connect(_layout_account_columns)
+		_layout_account_columns.call_deferred()
 		for label_name in ["riot", "switcher", "version"]:
 			(home_view.get_node(label_name) as Label).minimum_size_changed.connect(_layout_home_header)
 
@@ -133,6 +139,16 @@ func _configure_resizable_window(config: Dictionary) -> void:
 	add_child(_window_geometry_save_timer)
 	_window_geometry_save_timer.timeout.connect(_save_window_geometry)
 	window.size_changed.connect(_schedule_window_geometry_save)
+	window.size_changed.connect(_update_workspace_scale)
+	_update_workspace_scale()
+
+
+func _update_workspace_scale() -> void:
+	var window := get_window()
+	# Grow the workspace once the canvas would scale above 125%.
+	var size := Vector2i(maxi(1280, ceili(window.size.x / 1.25)), maxi(720, ceili(window.size.y / 1.25)))
+	if window.content_scale_size != size:
+		window.content_scale_size = size
 
 
 func _schedule_window_geometry_save() -> void:
@@ -204,7 +220,7 @@ func _set_version_label() -> void:
 		return
 	var version_lbl := home_view.get_node_or_null("version") as Label
 	if version_lbl:
-		version_lbl.text = "%s  %s %s" % [Constants.APP_CHANNEL, Constants.APP_CODENAME, Constants.APP_VERSION]
+		version_lbl.text = Constants.APP_VERSION
 	_layout_home_header()
 
 
@@ -230,7 +246,16 @@ func _layout_home_header() -> void:
 	var divider := home_view.get_node("title_divider") as TextureRect
 	divider.position.y = header_bottom + 8.0
 	var scroll := home_view.get_node("AccountScroll") as ScrollContainer
-	scroll.offset_top = maxf(35.0, header_bottom + 32.0)
+	scroll.offset_top = maxf(24.0, header_bottom + 24.0)
+
+
+func _layout_account_columns() -> void:
+	if not profile_grid:
+		return
+	var scroll := $home/AccountScroll as ScrollContainer
+	var bar := scroll.get_v_scroll_bar()
+	var width := scroll.size.x - (bar.size.x if bar.visible else 0.0)
+	profile_grid.layout_for_width(width)
 
 
 
@@ -357,6 +382,8 @@ func _apply_text_scale(value: Variant) -> void:
 	_applied_text_scale = factor
 	_scale_control_fonts(self, factor)
 	_layout_home_header.call_deferred()
+	if profile_grid:
+		profile_grid.refresh_card_geometry.call_deferred()
 
 
 func _scale_control_fonts(node: Node, factor: float) -> void:
@@ -379,6 +406,8 @@ func _scale_control_fonts(node: Node, factor: float) -> void:
 func _on_profiles_updated(_profiles: Dictionary) -> void:
 	_apply_accent(String(ConfigManager.get_value("AccentColor", "white")))
 	_scale_control_fonts(self, maxf(1.0, _applied_text_scale))
+	if profile_grid:
+		profile_grid.refresh_card_geometry.call_deferred()
 
 
 const COLOR_LEFTBAR_BG := Color(0.07058824, 0.07058824, 0.07058824, 1.0)
@@ -1144,11 +1173,17 @@ func _set_boot_visible(show_boot: bool) -> void:
 
 
 func _on_session_activity(message: String) -> void:
-	$home/Activity/Status.text = ">  " + message
+	$home/Activity/Status.text = message
+	$home/Activity.visible = not message.is_empty()
+	$home/AccountScroll.offset_bottom = -56.0 if $home/Activity.visible else 0.0
 
 
 func _on_session_operation_changed(busy: bool) -> void:
 	$home/Activity/Progress.visible = busy
+	if settings_menu:
+		var sync_card := settings_menu.get_node_or_null("SettingsScroll/GridContainer/syncsettings") as SharedSettingsController
+		if sync_card:
+			sync_card.set_operation_busy(busy)
 	if left_menu_handler:
 		left_menu_handler.set_session_controls_locked(busy)
 	if not busy:

@@ -142,7 +142,7 @@ func _build_confirm_modal() -> void:
 	actions.offset_right = 412.0
 	actions.offset_bottom = 184.0
 	actions.alignment = BoxContainer.ALIGNMENT_END
-	actions.add_theme_constant_override("separation", 12)
+	actions.add_theme_constant_override("separation", 8)
 	_panel.add_child(actions)
 
 	_cancel_button = _create_modal_button("cancel_button", true)
@@ -399,9 +399,9 @@ func _update_translations() -> void:
 	var locked := _is_profile_running_or_busy()
 	if _desc_label:
 		_desc_label.text = (
-			tr("Settings are locked while a profile is running. Close the game to modify.")
+			tr("Close the game before deleting profiles.")
 			if locked
-			else tr("Are you sure you want to permanently delete all saved profiles? This action cannot be undone.")
+			else tr("Permanently delete all saved profiles? This cannot be undone.")
 		)
 	if _cancel_button:
 		_cancel_button.text = tr("Close") if locked else tr("Cancel")

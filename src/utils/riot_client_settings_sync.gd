@@ -32,7 +32,7 @@ static var _io_mutex := Mutex.new()
 
 
 static func is_enabled() -> bool:
-	return bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, false))
+	return SettingsSync.enabled(CONFIG_KEY_ENABLED)
 
 
 static func has_master() -> bool:

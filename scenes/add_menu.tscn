@@ -467,7 +467,7 @@ offset_bottom = 105.0
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_fonts/font = ExtResource("1_0x52k")
 theme_override_font_sizes/font_size = 42
-text = "Add an account"
+text = "Add profile"
 
 [node name="profile_name" type="Control" parent="." unique_id=1467946524]
 anchors_preset = 0
@@ -586,7 +586,7 @@ offset_bottom = 26.0
 theme_override_colors/font_color = Color(0.7843, 0.6667, 0.4314, 1)
 theme_override_fonts/font = ExtResource("1_0x52k")
 theme_override_font_sizes/font_size = 14
-text = "Choose your bg"
+text = "Choose your background"
 
 [node name="random_bg_button" type="Button" parent="bg_select" unique_id=820999980]
 layout_mode = 0
@@ -601,7 +601,7 @@ theme_override_font_sizes/font_size = 11
 theme_override_styles/normal = SubResource("StyleBoxFancy_btn_random_normal")
 theme_override_styles/pressed = SubResource("StyleBoxFancy_btn_random_hover")
 theme_override_styles/hover = SubResource("StyleBoxFancy_btn_random_hover")
-text = "RANDOM"
+text = "Random"
 
 [node name="scroll" type="ScrollContainer" parent="bg_select" unique_id=1297439690]
 layout_mode = 0
@@ -1317,7 +1317,7 @@ offset_bottom = 54.0
 theme_override_colors/font_color = Color(0.7843, 0.6667, 0.4314, 1)
 theme_override_fonts/font = ExtResource("1_0x52k")
 theme_override_font_sizes/font_size = 14
-text = "Upload custom image "
+text = "Custom image"
 vertical_alignment = 1
 
 [node name="file_hint" type="Label" parent="upload_custom_bg" unique_id=1482881573]
@@ -1347,7 +1347,7 @@ theme_override_font_sizes/font_size = 12
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_secondary")
 theme_override_styles/pressed = SubResource("StyleBoxFlat_btn_hover")
 theme_override_styles/hover = SubResource("StyleBoxFlat_btn_hover")
-text = "browser"
+text = "Browse"
 
 [node name="preview" type="Control" parent="." unique_id=1859603040]
 z_index = 100
@@ -1460,11 +1460,11 @@ theme_override_font_sizes/font_size = 15
 theme_override_styles/normal = SubResource("StyleBoxFlat_btn_primary")
 theme_override_styles/pressed = SubResource("StyleBoxFancy_btn_primary_hover")
 theme_override_styles/hover = SubResource("StyleBoxFancy_btn_primary_hover")
-text = "create"
+text = "Create"
 
 [node name="FileDialog" type="FileDialog" parent="creation/create_button" unique_id=1369590220]
 auto_translate_mode = 1
-title = "Open a File"
+title = "Choose a background image"
 size = Vector2i(650, 450)
 ok_button_text = "Open"
 file_mode = 0
@@ -1476,15 +1476,12 @@ visible = false
 layout_mode = 0
 offset_right = 160.0
 offset_bottom = 24.0
-text = "Finish creation"
 
 [node name="Label2" type="Label" parent="creation" unique_id=305097381]
 visible = false
 layout_mode = 0
 offset_right = 220.0
 offset_bottom = 32.0
-text = "Follow the steps and blabla
-u know what thats mean"
 
 [node name="error" type="Control" parent="." unique_id=1088895385]
 visible = false
@@ -1505,7 +1502,6 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_fonts/font = ExtResource("14_i00sx")
 theme_override_font_sizes/font_size = 13
-text = "error 1"
 vertical_alignment = 1
 
 [node name="warning" type="Control" parent="." unique_id=284002796]
@@ -1564,7 +1560,7 @@ offset_bottom = 98.0
 theme_override_colors/font_color = Color(0.8039, 0.7451, 0.5686, 1)
 theme_override_fonts/font = ExtResource("14_i00sx")
 theme_override_font_sizes/font_size = 13
-text = "Remember to do this when u open your account for the first time."
+text = "Check “Stay signed in” on your first Riot login so the profile can sign in automatically."
 autowrap_mode = 3
 
 [node name="closewarning" type="Button" parent="warning" unique_id=1276397544]

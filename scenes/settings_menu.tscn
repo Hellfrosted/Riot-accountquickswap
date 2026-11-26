@@ -222,14 +222,14 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 124.0
+offset_left = 133.0
 offset_top = 136.0
-offset_right = -60.0
+offset_right = -36.0
 offset_bottom = -40.0
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_constants/h_separation = 24
-theme_override_constants/v_separation = 16
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 12
 columns = 2
 
 [node name="AppearOffline" type="Control" parent="GridContainer" unique_id=2001001]
@@ -305,7 +305,7 @@ offset_bottom = 41.0
 theme_override_colors/font_color = Color(0.9412, 0.902, 0.8235, 1)
 theme_override_fonts/font = ExtResource("2_tuiqe")
 theme_override_font_sizes/font_size = 20
-text = "Game settings"
+text = "Sync settings"
 
 [node name="CheckButton" type="CheckButton" parent="GridContainer/syncsettings/Panel" unique_id=1146379550]
 layout_mode = 0

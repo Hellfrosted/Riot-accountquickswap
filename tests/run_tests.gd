@@ -7,6 +7,7 @@ extends SceneTree
 # Exits non-zero on failure so a shell or git hook can treat it as a check.
 
 const AppPaths = preload("res://src/utils/paths.gd")
+const GameVideoSync = preload("res://src/utils/game_video_settings_sync.gd")
 
 var _passed := 0
 var _failed: Array[String] = []
@@ -21,6 +22,7 @@ func _run() -> void:
 	_test_background_paths()
 	_test_join_contained()
 	_properties()
+	_test_game_video_sync()
 	_report()
 
 
@@ -86,6 +88,42 @@ func _properties() -> void:
 					joined.begins_with(base) and not relative_part.contains(":") and not relative_part.contains("\\"))
 		if sample.contains("/") or sample.contains("\\") or sample.contains(":"):
 			_expect("property: separator rejected as dir name: %s" % sample, not AppPaths.is_safe_dir_name(sample))
+
+
+func _test_game_video_sync() -> void:
+	var tft := GameVideoSync.TFT
+	var header := "[/Script/TFTSettings.TFTUserSettings]"
+	var source := header + "\nFrameRateLimit=120.000000\nGraphicsSettings=(Opaque=1)\n"
+	source += "LastPlayedRankedGameId=synthetic\n[ScalabilityGroups]\nsg.ShadowQuality=2\n"
+	source += "[/Script/Engine.GameUserSettings]\nFrameRateLimit=30\n"
+	var snapshot := GameVideoSync.capture_text(tft, source)
+	_expect("video snapshot contains only allowlisted scalars", snapshot == {
+		"target": tft, "values": {
+			"/script/tftsettings.tftusersettings:frameratelimit": "120.000000",
+			"scalabilitygroups:sg.shadowquality": "2",
+		},
+	})
+	var destination := "\ufeff" + header + "\r\n FrameRateLimit = 60.000000  \r\n"
+	destination += "; keep comment\nGraphicsSettings=(Opaque=2)\r\nLastPlayedRankedGameId=other"
+	var expected := destination.replace("60.000000", "120.000000")
+	_expect("video merge preserves BOM, mixed newlines, unknown entries and missing keys",
+		GameVideoSync.merge_text(tft, destination, snapshot) == expected)
+	_expect("video merge is idempotent", GameVideoSync.merge_text(tft, expected, snapshot) == expected)
+	var duplicate := destination + "\nframeratelimit=90\n"
+	_expect("video duplicate key is not patched", GameVideoSync.merge_text(tft, duplicate, snapshot) == duplicate)
+	var array_op := destination + "\n+FrameRateLimit=90\n"
+	_expect("video Unreal array directive is not patched", GameVideoSync.merge_text(tft, array_op, snapshot) == array_op)
+	_expect("video duplicate section is rejected", GameVideoSync.capture_text(tft, source + header).is_empty())
+	snapshot.values["/script/tftsettings.tftusersettings:frameratelimit"] = "90\nSecret=injected"
+	_expect("video snapshot injection rejected", GameVideoSync.merge_text(tft, destination, snapshot) == destination)
+	var shooter := "[/Script/ShooterGame.ShooterGameUserSettings]\nFullscreenMode=2\nResolutionSizeX=99999"
+	var host := GameVideoSync.VALORANT_HOST
+	var host_snapshot := GameVideoSync.capture_text(host, shooter)
+	_expect("Valorant rejects out-of-range resolution", host_snapshot.get("values", {}).size() == 1)
+	var host_ini := shooter.replace("FullscreenMode=2", "FullscreenMode=1")
+	_expect("Valorant host video settings merge", GameVideoSync.merge_text(host, host_ini, host_snapshot) == shooter)
+	_expect("Valorant account-scoped target is unsupported", GameVideoSync.capture_text("valorant_scoped", shooter).is_empty())
+	_expect("Valorant snapshot cannot be used for TFT", GameVideoSync.merge_text(tft, destination, host_snapshot) == destination)
 
 
 func _report() -> void:

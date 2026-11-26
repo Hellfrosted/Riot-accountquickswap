@@ -60,13 +60,12 @@ layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 0.988235, 0.662745)
 theme_override_fonts/font = ExtResource("2_tuiqe")
 theme_override_font_sizes/font_size = 12
-text = "beta  Ana 3"
+visible = false
 
 [node name="version_label" type="Label" parent="HBoxContainer/title_container/title_hbox"]
 visible = false
 layout_mode = 2
 theme_override_fonts/font = ExtResource("1_e2qsc")
-text = "0.2"
 
 [node name="header_spacer" type="Control" parent="HBoxContainer"]
 layout_mode = 2

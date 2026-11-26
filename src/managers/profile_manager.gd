@@ -660,7 +660,7 @@ func _resolve_unique_directory_name(profile_name: String, create: bool = false) 
 
 
 func _seed_shared_settings_for_new_profile(target_dir: String) -> void:
-	var sync_enabled := bool(ConfigManager.get_value("SyncGameSettings", false))
+	var sync_enabled := SettingsSync.enabled(LeagueSettingsSync.CONFIG_KEY_ENABLED)
 	if not sync_enabled:
 		return
 	if LeagueSettingsSync.has_valid_settings(AppPaths.SHARED_GAME_SETTINGS_DIR):

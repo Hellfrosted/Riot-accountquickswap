@@ -422,7 +422,7 @@ static func apply_master_snapshot_to_league(league_config_dir: String, profile_m
 
 
 static func _apply_master_snapshot_unlocked(league_config_dir: String, profile_manager: Node, enforce_readonly: bool) -> int:
-	var sync_enabled := bool(ConfigManager.get_value(CONFIG_KEY_ENABLED, false))
+	var sync_enabled := SettingsSync.enabled(CONFIG_KEY_ENABLED)
 	if not sync_enabled:
 		return ApplyResult.SYNC_DISABLED
 

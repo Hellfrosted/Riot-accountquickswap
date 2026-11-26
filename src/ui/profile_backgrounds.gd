@@ -1,7 +1,7 @@
 extends RefCounted
 
-const COUNT := 24
+const COUNT := 40
 
 static func path_for(index: int) -> String:
-	var extension := "webp" if index <= 20 else "svg"
+	var extension := "svg" if index >= 21 and index <= 24 else "webp"
 	return "res://assets/backgrounds/profiles_bg/%d.%s" % [index, extension]

@@ -12,7 +12,7 @@ enum PromptMode { NONE, EXPORT_PASSWORD, IMPORT_PASSWORD, LEGACY_NOTICE }
 
 const MIN_PASSWORD_LENGTH := 8
 const PANEL_HALF_WIDTH := 210.0
-const PANEL_HALF_HEIGHT := 70.0
+const PANEL_HALF_HEIGHT := 64.0
 const COLOR_TEXT := Color(0.9412, 0.902, 0.8235, 1.0)
 const COLOR_HINT := Color(0.6275, 0.6078, 0.549, 1.0)
 const COLOR_ERROR := Color(0.9098, 0.251, 0.3412, 1.0)
@@ -156,7 +156,7 @@ func finish_success(message: String) -> void:
 		_progress_bar.value = 100.0
 
 	if _title_label:
-		_status_text = message if message != "" else tr("Success!")
+		_status_text = message if message != "" else tr("Done")
 		_title_label.text = _status_text
 		_title_label.add_theme_color_override("font_color", Color(0.9412, 0.902, 0.8235, 1.0))
 
@@ -202,14 +202,14 @@ func _show_prompt(mode: PromptMode) -> void:
 
 	match mode:
 		PromptMode.EXPORT_PASSWORD:
-			_status_text = tr("Set a password for this backup")
-			_set_hint(tr("You will need it to import the backup. It cannot be recovered."), false)
+			_status_text = tr("Set a backup password")
+			_set_hint(tr("You need this password to import the backup. It cannot be recovered."), false)
 		PromptMode.IMPORT_PASSWORD:
 			_status_text = tr("Enter the backup password")
 			_set_hint("", false)
 		PromptMode.LEGACY_NOTICE:
 			_status_text = tr("Old backup format")
-			_set_hint(tr("This backup is not password-protected. After importing, export a new backup and delete this file."), false)
+			_set_hint(tr("This backup has no password. After importing, export a new backup and delete this file."), false)
 
 	if _title_label:
 		_title_label.text = _status_text
@@ -260,7 +260,7 @@ func _build_prompt_nodes() -> void:
 	_prompt_buttons = HBoxContainer.new()
 	_prompt_buttons.name = "prompt_buttons"
 	_prompt_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	_prompt_buttons.add_theme_constant_override("separation", 12)
+	_prompt_buttons.add_theme_constant_override("separation", 8)
 	_cancel_button = _make_prompt_button(_on_prompt_cancel)
 	_continue_button = _make_prompt_button(_on_prompt_continue)
 	_prompt_buttons.add_child(_cancel_button)
@@ -317,7 +317,7 @@ func _fit_panel() -> void:
 	var vbox := _panel.get_node_or_null("VBoxContainer") as VBoxContainer
 	var half_height := PANEL_HALF_HEIGHT
 	if vbox and _prompt_mode != PromptMode.NONE:
-		half_height = maxf(PANEL_HALF_HEIGHT, (vbox.get_combined_minimum_size().y + 48.0) * 0.5)
+		half_height = maxf(PANEL_HALF_HEIGHT, (vbox.get_combined_minimum_size().y + 32.0) * 0.5)
 	_panel.offset_left = -PANEL_HALF_WIDTH
 	_panel.offset_right = PANEL_HALF_WIDTH
 	_panel.offset_top = -half_height

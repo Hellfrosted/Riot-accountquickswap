@@ -3,13 +3,13 @@ extends Control
 
 # Settings view controller.
 
-const CARD_WIDTH := 480.0
-const CARD_HEIGHT := 86.0
+const CARD_WIDTH := 360.0
+const CARD_HEIGHT := 56.0
 const CATEGORIES := {
 	"All settings": [],
-	"Appearance": ["cleanlogs", "resolution", "TextScale", "AppAudio", "lang"],
-	"Client": ["syncsettings", "SyncRiotClientSettings", "UsePbe", "AppearOffline", "vanguard"],
-	"App & data": ["CloseToTray", "CheckForUpdates", "backup_profiles", "deleteall"],
+	"Appearance": ["cleanlogs", "resolution", "TextScale", "lang"],
+	"Client": ["syncsettings", "UsePbe", "AppearOffline", "vanguard"],
+	"App & data": ["AppAudio", "CloseToTray", "CheckForUpdates", "backup_profiles", "deleteall"],
 }
 const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
 const FONT_BODY: FontFile = preload("res://assets/fonts/Spiegel-Regular.otf")
@@ -25,7 +25,6 @@ var _cascade_tweens: Array[Tween] = []
 func _ready() -> void:
 	_ensure_scrollable_grid()
 	_ensure_pbe_card()
-	_ensure_riot_client_sync_card()
 	_ensure_close_to_tray_card()
 	_ensure_update_card()
 	_ensure_app_audio_card()
@@ -63,8 +62,9 @@ func _update_header_clearance() -> void:
 	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
 	if _title_label and scroll:
 		var header_bottom := 45.0 + _title_label.get_combined_minimum_size().y
-		_category_picker.position.y = header_bottom + 12.0
-		scroll.offset_top = _category_picker.position.y + _category_picker.size.y + 12.0
+		_category_picker.position.x = 133.0 + _title_label.get_combined_minimum_size().x + 20.0
+		_category_picker.position.y = 45.0 + maxf(0, (_title_label.get_combined_minimum_size().y - _category_picker.size.y) / 2.0)
+		scroll.offset_top = maxf(header_bottom, _category_picker.position.y + _category_picker.size.y) + 25.0
 
 
 func _add_category_picker() -> void:
@@ -112,203 +112,54 @@ func _ensure_scrollable_grid() -> void:
 	grid.offset_right = 0.0
 	grid.offset_bottom = 0.0
 	grid.size_flags_vertical = Control.SIZE_FILL
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	scroll.follow_focus = true
 
 
-# Global fallback for profiles that have no explicit patchline choice.
-# Individual profiles can override this in Add/Edit Profile.
+# Profiles with an explicit channel override this default.
 func _ensure_pbe_card() -> void:
-	if not _container or _container.get_node_or_null("UsePbe"):
-		return
-	var card := Control.new()
-	card.name = "UsePbe"
-	card.custom_minimum_size = Vector2(0, 68)
-	var panel := Panel.new()
-	panel.name = "Panel"
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	card.add_child(panel)
-
-	var title := Label.new()
-	title.name = "Label"
-	title.text = "PBE by default"
-	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	title.offset_left = 14.0
-	title.offset_top = 8.0
-	title.offset_right = 380.0
-	title.offset_bottom = 30.0
-	title.add_theme_font_size_override("font_size", 15)
-	panel.add_child(title)
-
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = "Launch PBE for profiles without a patchline choice. Per-profile setting wins."
-	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hint.offset_left = 14.0
-	hint.offset_top = 32.0
-	hint.offset_right = 400.0
-	hint.offset_bottom = 58.0
-	hint.add_theme_font_size_override("font_size", 11)
-	panel.add_child(hint)
-
-	var check := CheckButton.new()
-	check.name = "CheckButton"
-	check.button_pressed = bool(ConfigManager.get_value("UsePbe", false))
-	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	check.offset_left = -150.0
-	check.offset_top = 12.0
-	check.offset_right = -14.0
-	check.offset_bottom = 44.0
-	check.toggled.connect(func(pressed: bool) -> void:
-		ConfigManager.set_value_and_save("UsePbe", pressed)
+	var panel := _add_card("UsePbe", "Default channel")
+	var channel := OptionButton.new()
+	channel.add_item("LIVE")
+	channel.add_item("PBE")
+	channel.select(1 if bool(ConfigManager.get_value("UsePbe", false)) else 0)
+	channel.tooltip_text = "Used by profiles without their own channel."
+	channel.item_selected.connect(func(index: int) -> void:
+		ConfigManager.set_value_and_save("UsePbe", index == 1)
 		LeagueSettingsSync.clear_league_dir_cache()
 	)
-	panel.add_child(check)
-	_container.add_child(card)
+	panel.add_child(channel)
 
 
-# Shares client preferences (language, volume, UI) while keeping login
-# sessions separate. The existing "Game settings" card handles League only.
-func _ensure_riot_client_sync_card() -> void:
-	if not _container or _container.get_node_or_null("SyncRiotClientSettings"):
-		return
-	var card := Control.new()
-	card.name = "SyncRiotClientSettings"
-	card.custom_minimum_size = Vector2(0, 68)
-	var panel := Panel.new()
-	panel.name = "Panel"
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	card.add_child(panel)
-
-	var title := Label.new()
-	title.name = "Label"
-	title.text = "Riot Client settings"
-	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	title.offset_left = 14.0
-	title.offset_top = 8.0
-	title.offset_right = 380.0
-	title.offset_bottom = 30.0
-	title.add_theme_font_size_override("font_size", 15)
-	panel.add_child(title)
-
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = "Share client preferences across profiles. Login sessions stay separate."
-	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hint.offset_left = 14.0
-	hint.offset_top = 32.0
-	hint.offset_right = 400.0
-	hint.offset_bottom = 58.0
-	hint.add_theme_font_size_override("font_size", 11)
-	panel.add_child(hint)
-
-	var check := CheckButton.new()
-	check.name = "CheckButton"
-	check.button_pressed = bool(ConfigManager.get_value(RiotClientSettingsSync.CONFIG_KEY_ENABLED, false))
-	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	check.offset_left = -150.0
-	check.offset_top = 12.0
-	check.offset_right = -14.0
-	check.offset_bottom = 44.0
-	check.toggled.connect(func(pressed: bool) -> void:
-		ConfigManager.set_value_and_save(RiotClientSettingsSync.CONFIG_KEY_ENABLED, pressed)
-		if pressed:
-			RiotClientSettingsSync.capture_from_live(String(ConfigManager.get_value("RiotClientLocation", "")))
-	)
-	panel.add_child(check)
-	_container.add_child(card)
-
-
-# Keep the existing config key for saved preferences; the supported main-window
-# action is minimization, not hiding. The tray icon's Exit entry always quits.
 func _ensure_close_to_tray_card() -> void:
-	if not _container or _container.get_node_or_null("CloseToTray"):
-		return
-	var card := Control.new()
-	card.name = "CloseToTray"
-	card.custom_minimum_size = Vector2(0, 68)
-	var panel := Panel.new()
-	panel.name = "Panel"
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	card.add_child(panel)
-
-	var title := Label.new()
-	title.name = "Label"
-	title.text = "Minimize on close"
-	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	title.offset_left = 14.0
-	title.offset_top = 8.0
-	title.offset_right = 380.0
-	title.offset_bottom = 30.0
-	title.add_theme_font_size_override("font_size", 15)
-	panel.add_child(title)
-
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = "Keep the launcher running when closing its window. Turn off to exit instead."
-	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hint.offset_left = 14.0
-	hint.offset_top = 32.0
-	hint.offset_right = 400.0
-	hint.offset_bottom = 58.0
-	hint.add_theme_font_size_override("font_size", 11)
-	panel.add_child(hint)
-
+	var panel := _add_card("CloseToTray", "Minimize on close")
 	var check := CheckButton.new()
-	check.name = "CheckButton"
 	check.button_pressed = bool(ConfigManager.get_value("CloseToTray", Constants.DEFAULT_CLOSE_TO_TRAY))
-	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	check.offset_left = -150.0
-	check.offset_top = 12.0
-	check.offset_right = -14.0
-	check.offset_bottom = 44.0
 	check.toggled.connect(func(pressed: bool) -> void:
 		ConfigManager.set_value_and_save("CloseToTray", pressed)
 	)
 	panel.add_child(check)
-	_container.add_child(card)
 
 
-func _ensure_app_audio_card() -> void:
-	if not _container or _container.get_node_or_null("AppAudio"):
-		return
+func _add_card(card_name: String, label: String) -> Panel:
 	var card := Control.new()
-	card.name = "AppAudio"
-	card.custom_minimum_size = Vector2(0, 68)
+	card.name = card_name
 	var panel := Panel.new()
 	panel.name = "Panel"
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	card.add_child(panel)
-
 	var title := Label.new()
 	title.name = "Label"
-	title.text = "App audio"
-	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	title.offset_left = 14.0
-	title.offset_top = 8.0
-	title.offset_right = 380.0
-	title.offset_bottom = 30.0
-	title.add_theme_font_size_override("font_size", 15)
+	title.text = label
 	panel.add_child(title)
+	_container.add_child(card)
+	return panel
 
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = ""
-	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hint.offset_left = 14.0
-	hint.offset_top = 32.0
-	hint.offset_right = 400.0
-	hint.offset_bottom = 58.0
-	hint.add_theme_font_size_override("font_size", 11)
-	panel.add_child(hint)
 
+func _ensure_app_audio_card() -> void:
+	var panel := _add_card("AppAudio", "App audio")
 	var check := CheckButton.new()
-	check.name = "CheckButton"
 	check.button_pressed = bool(ConfigManager.get_value("AppAudioEnabled", true))
-	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	check.offset_left = -150.0
-	check.offset_top = 12.0
-	check.offset_right = -14.0
-	check.offset_bottom = 44.0
 	check.toggled.connect(func(enabled: bool) -> void:
 		if ConfigManager.set_value_and_save("AppAudioEnabled", enabled):
 			SfxManager.set_enabled(enabled)
@@ -316,57 +167,17 @@ func _ensure_app_audio_card() -> void:
 			printerr("Settings: Failed to save 'AppAudioEnabled'.")
 	)
 	panel.add_child(check)
-	_container.add_child(card)
 
 
-# The updater only shows a notification with a link to the releases page; it
-# never downloads or installs anything on its own.
 func _ensure_update_card() -> void:
-	if not _container or _container.get_node_or_null("CheckForUpdates"):
-		return
-	var card := Control.new()
-	card.name = "CheckForUpdates"
-	card.custom_minimum_size = Vector2(0, 68)
-	var panel := Panel.new()
-	panel.name = "Panel"
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	card.add_child(panel)
-
-	var title := Label.new()
-	title.name = "Label"
-	title.text = "Check for updates"
-	title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	title.offset_left = 14.0
-	title.offset_top = 8.0
-	title.offset_right = 380.0
-	title.offset_bottom = 30.0
-	title.add_theme_font_size_override("font_size", 15)
-	panel.add_child(title)
-
-	var hint := Label.new()
-	hint.name = "Label2"
-	hint.text = "Notification only. Nothing is downloaded or installed automatically."
-	hint.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	hint.offset_left = 14.0
-	hint.offset_top = 32.0
-	hint.offset_right = 400.0
-	hint.offset_bottom = 58.0
-	hint.add_theme_font_size_override("font_size", 11)
-	panel.add_child(hint)
-
+	var panel := _add_card("CheckForUpdates", "Check for updates")
 	var check := CheckButton.new()
-	check.name = "CheckButton"
+	check.tooltip_text = "Notifications only"
 	check.button_pressed = bool(ConfigManager.get_value("CheckForUpdates", true))
-	check.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	check.offset_left = -150.0
-	check.offset_top = 12.0
-	check.offset_right = -14.0
-	check.offset_bottom = 44.0
 	check.toggled.connect(func(pressed: bool) -> void:
 		ConfigManager.set_value_and_save("CheckForUpdates", pressed)
 	)
 	panel.add_child(check)
-	_container.add_child(card)
 
 
 func _ensure_text_scale_card() -> void:
@@ -424,6 +235,7 @@ func _layout_cards() -> void:
 		panel.add_theme_stylebox_override("panel", panel_style)
 		card.custom_minimum_size = Vector2(0, CARD_HEIGHT)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		var margin := MarginContainer.new()
 		margin.name = "CardContent"
 		panel.add_child(margin)
@@ -431,7 +243,7 @@ func _layout_cards() -> void:
 		for side in ["left", "right"]:
 			margin.add_theme_constant_override("margin_" + side, 16)
 		for side in ["top", "bottom"]:
-			margin.add_theme_constant_override("margin_" + side, 12)
+			margin.add_theme_constant_override("margin_" + side, 8)
 		var content := VBoxContainer.new()
 		content.add_theme_constant_override("separation", 4)
 		margin.add_child(content)
@@ -446,8 +258,8 @@ func _layout_cards() -> void:
 			control.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 			control.custom_minimum_size = Vector2.ZERO
 			if control is Label:
-				if (control as Label).text.is_empty():
-					# Empty hints are redundant filler, not meaningful control states.
+				if control.name == "Label2":
+					# Keep live status labels; remove static card taglines.
 					control.queue_free()
 					continue
 				var is_title: bool = control.name == "Label"
@@ -455,11 +267,16 @@ func _layout_cards() -> void:
 				control.add_theme_font_size_override("font_size", 20 if is_title else 13)
 				if control.name != "status_label":
 					control.add_theme_color_override("font_color", title_color if is_title else hint_color)
-				control.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				control.reparent(content, false)
-				if is_title:
-					content.move_child(control, 0)
+				if is_title and card.name != "syncsettings":
+					control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+					control.reparent(actions, false)
+					actions.move_child(control, 0)
+				else:
+					control.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					control.reparent(content, false)
+					if is_title:
+						content.move_child(control, 0)
 			else:
 				if control is OptionButton:
 					control.fit_to_longest_item = false
@@ -467,7 +284,7 @@ func _layout_cards() -> void:
 					control.custom_minimum_size.x = 180.0
 					control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				control.custom_minimum_size.y = 32.0
-				control.reparent(actions, false)
+				control.reparent(content if card.name == "syncsettings" else actions, false)
 		# Panel and Control do not propagate content minimum sizes to the grid.
 		margin.minimum_size_changed.connect(_update_card_height.bind(card, margin))
 		_update_card_height(card, margin)
@@ -487,17 +304,18 @@ func _update_grid_columns() -> void:
 	if bar.visible:
 		available -= bar.size.x
 	var separation := float(grid.get_theme_constant("h_separation"))
-	grid.columns = clampi(int((available + separation) / (CARD_WIDTH + separation)), 1, 2)
-	# A single column may be narrower than the preferred authored card width.
-	var control_width := minf(180.0, maxf(0.0, available - 32.0))
+	grid.columns = maxi(1, int((available + separation) / (CARD_WIDTH + separation)))
+	var width := clampf(available, 0.0, CARD_WIDTH)
+	for card: Control in grid.get_children():
+		card.custom_minimum_size.x = width
 	for option in grid.find_children("*", "OptionButton", true, false):
-		(option as OptionButton).custom_minimum_size.x = control_width
+		(option as OptionButton).custom_minimum_size.x = minf(144.0, maxf(0.0, width - 32.0))
 
 
 func _reorder_cards() -> void:
 	if not _container:
 		return
-	var preferred: Array[String] = ["cleanlogs", "resolution", "TextScale", "syncsettings", "SyncRiotClientSettings", "AppAudio", "UsePbe", "CloseToTray", "CheckForUpdates", "AppearOffline", "vanguard", "lang", "deleteall"]
+	var preferred: Array[String] = ["cleanlogs", "resolution", "TextScale", "AppAudio", "UsePbe", "CloseToTray", "CheckForUpdates", "AppearOffline", "vanguard", "lang", "backup_profiles", "deleteall", "syncsettings"]
 	var index: int = 0
 	for card_name in preferred:
 		var card := _container.get_node_or_null(card_name)
