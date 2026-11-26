@@ -24,11 +24,6 @@ const LEAGUE_FILES: [(&str, bool); 5] = [
 const SHARED_DIR: &str = "shared_game_settings";
 const SHARED_RIOT_DIR: &str = "shared_riot_client_settings";
 
-fn find_league(store: &Store, riot_install: &Path, profile: &Profile) -> Option<PathBuf> {
-    let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
-    league_directory(riot_install, pbe)
-}
-
 pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
     let channel = if pbe { "pbe" } else { "live" };
     let product = format!("league_of_legends.{channel}");
@@ -199,11 +194,8 @@ fn verify_master(master: &Path) -> io::Result<bool> {
     Ok(!hashes.is_empty())
 }
 
-pub fn capture_league(store: &Store, riot_install: &Path, profile: &Profile) -> io::Result<()> {
-    let Some(league) = find_league(store, riot_install, profile) else {
-        return Ok(());
-    };
-    let config = contained_path(&league, "Config", false)?;
+pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Result<()> {
+    let config = contained_path(league, "Config", false)?;
     let (role, _) = league_rules(store, profile);
     if matches!(role, LeagueRole::Follower | LeagueRole::Unconfigured)
         || !valid_league_config(&config)?
@@ -250,11 +242,8 @@ pub fn capture_league(store: &Store, riot_install: &Path, profile: &Profile) -> 
     apply_changes(&mut changes)
 }
 
-pub fn deploy_league(store: &Store, riot_install: &Path, profile: &Profile) -> io::Result<()> {
-    let Some(league) = find_league(store, riot_install, profile) else {
-        return Ok(());
-    };
-    let config = contained_path(&league, "Config", false)?;
+pub fn deploy_league(store: &Store, league: &Path, profile: &Profile) -> io::Result<()> {
+    let config = contained_path(league, "Config", false)?;
     unlock_existing(&config)?;
     let (role, source) = league_rules(store, profile);
     let from = match (role, source) {

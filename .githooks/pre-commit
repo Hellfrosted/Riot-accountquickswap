@@ -1,9 +1,7 @@
 #!/bin/sh
-# Installed by scripts/install-hooks.ps1. Runs the fast local fence.
-# Git runs hooks from the worktree root, so the relative paths below are stable.
-
-if command -v pwsh >/dev/null 2>&1; then
-    exec pwsh -NoProfile -File scripts/check.ps1
-else
-    exec powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+# Installed by scripts/install-hooks.ps1. Git runs this from the worktree root.
+if ! command -v pwsh >/dev/null 2>&1; then
+    printf '%s\n' 'Riot Switcher needs PowerShell 7 (pwsh) on Git’s PATH. Restart your Git client after installing it.' >&2
+    exit 1
 fi
+exec pwsh -NoProfile -File scripts/check.ps1

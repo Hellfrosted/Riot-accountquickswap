@@ -51,6 +51,9 @@ const SESSION_FILES: [(&str, &str, bool); 5] = [
 struct RiotClient {
     install: PathBuf,
     local: PathBuf,
+    league: fn(&Path, bool) -> Option<PathBuf>,
+    stop: fn() -> io::Result<()>,
+    launch: fn(&Self, bool, Option<&crate::presence::Proxy>) -> io::Result<()>,
 }
 
 impl RiotClient {
@@ -65,7 +68,18 @@ impl RiotClient {
                 "Set the folder containing RiotClientServices.exe in Settings.",
             ));
         }
-        Ok(Self { install, local })
+        Ok(Self {
+            install,
+            local,
+            league: crate::preferences::league_directory,
+            stop: stop_riot,
+            launch: Self::launch,
+        })
+    }
+
+    fn league_for(&self, store: &Store, profile: &Profile) -> Option<PathBuf> {
+        let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
+        (self.league)(&self.install, pbe)
     }
 
     fn launch(&self, pbe: bool, proxy: Option<&crate::presence::Proxy>) -> io::Result<()> {
@@ -153,6 +167,18 @@ pub fn change(
     progress: impl Fn(&'static str),
 ) -> io::Result<Option<String>> {
     let client = RiotClient::from_store(store)?;
+    change_with(&client, store, next, trusted_owner, presence, progress)
+}
+
+// The same lifecycle and filesystem code runs with fake process calls in tests.
+fn change_with(
+    client: &RiotClient,
+    store: &mut Store,
+    next: Option<Profile>,
+    trusted_owner: Option<String>,
+    presence: &Mutex<Option<crate::presence::Proxy>>,
+    progress: impl Fn(&'static str),
+) -> io::Result<Option<String>> {
     let saved_owner = store.config(OWNER_KEY).as_str().unwrap_or_default();
     let unowned = saved_owner.is_empty();
     let previous_profile = trusted_owner
@@ -179,7 +205,7 @@ pub fn change(
         match stage {
             Stage::StopProcesses => {
                 progress("Closing Riot games and client…");
-                stop_riot()?;
+                (client.stop)()?;
                 presence
                     .lock()
                     .map_err(|_| invalid("The presence worker is unavailable."))?
@@ -194,8 +220,10 @@ pub fn change(
                     .as_deref()
                     .ok_or_else(|| invalid("Missing current session folder."))?;
                 client.session_files(directory, false)?;
-                if let Some(profile) = &previous_profile {
-                    crate::preferences::capture_league(store, &client.install, profile)?;
+                if let Some(profile) = &previous_profile
+                    && let Some(league) = client.league_for(store, profile)
+                {
+                    crate::preferences::capture_league(store, &league, profile)?;
                 }
                 crate::preferences::riot_preferences(store, &client.local, &client.install, false)?;
             }
@@ -206,8 +234,10 @@ pub fn change(
                     .as_deref()
                     .ok_or_else(|| invalid("Missing next session folder."))?;
                 client.session_files(directory, true)?;
-                if let Some(profile) = &next {
-                    crate::preferences::deploy_league(store, &client.install, profile)?;
+                if let Some(profile) = &next
+                    && let Some(league) = client.league_for(store, profile)
+                {
+                    crate::preferences::deploy_league(store, &league, profile)?;
                 }
                 crate::preferences::riot_preferences(store, &client.local, &client.install, true)?;
                 crate::video::deploy(store, &client.local)?;
@@ -227,7 +257,7 @@ pub fn change(
                     .as_ref()
                     .ok_or_else(|| invalid("Missing next profile."))?;
                 let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
-                if let Err(error) = client.launch(pbe, incoming_proxy.as_ref()) {
+                if let Err(error) = (client.launch)(client, pbe, incoming_proxy.as_ref()) {
                     store.set_config(OWNER_KEY, json!(""))?;
                     return Err(error);
                 }
@@ -252,7 +282,9 @@ pub fn save_running(store: &Store, owner: Option<&str>) -> io::Result<()> {
     {
         let client = RiotClient::from_store(store)?;
         client.session_files(&store.profile_directory(&profile.directory_name)?, false)?;
-        crate::preferences::capture_league(store, &client.install, profile)?;
+        if let Some(league) = client.league_for(store, profile) {
+            crate::preferences::capture_league(store, &league, profile)?;
+        }
         crate::preferences::riot_preferences(store, &client.local, &client.install, false)?;
     }
     Ok(())
@@ -318,3 +350,7 @@ pub fn system_command(program: &str) -> Command {
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, message)
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;
