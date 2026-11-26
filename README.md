@@ -6,10 +6,6 @@ Always download Riot Switcher from the official source only. Do not trust unknow
 
 ---
 
-<p align="center">
-  <img src=".github/assets/example-vANA.webp" alt="Riot Switcher">
-</p>
-
 ## What is Riot Switcher
 
 A custom launcher for League of Legends that makes managing multiple accounts simple. It stores the login session of each account and switches between them in one click.
@@ -23,10 +19,6 @@ Each account lives in its own profile with its own session files. When you launc
 ## How to Use
 
 Create a profile and log in once on the Riot Client with "Stay signed in" checked. From then on, just press play on the profile you want.
-
-<p align="center">
-  <img src=".github/assets/example2-vANA.webp" alt="Create a profile">
-</p>
 
 **IMPORTANT:** always check "Stay signed in" on the Riot login screen. Without it, automatic login will not work.
 
@@ -76,14 +68,16 @@ Use Windows x64. Install Git, [Git LFS](https://git-lfs.com/), PowerShell 7
 PowerShell 7 prompt at the repository root:
 
 ```powershell
-./scripts/setup.ps1              # hydrate assets and install pinned Rust, rustfmt and Clippy
-./scripts/check.ps1              # run the local gate
-./scripts/check.ps1 -Full        # also build the debug and release executables
+./scripts/setup.ps1
+cargo build --locked             # target/debug/riot-switcher.exe
+cargo build --locked --release   # target/release/riot-switcher.exe
 ```
 
-The executables land under `verified/target/debug` and `verified/target/release`.
+Cargo builds from the repository root. The desktop app, Windows storage adapter
+and verified policies live in `crates/`; source assets live beside the desktop
+crate. All build outputs and the Verus download live under `target/`.
 The first check downloads the locked dependencies and checksum-pinned Verus;
-warm checks reuse the Cargo build cache. If the build reports missing assets,
+later checks reuse the cache. If the build reports missing assets,
 rerun `./scripts/setup.ps1`. If `link.exe` is missing, install the C++ workload
 and reopen PowerShell. Use `./scripts/setup.ps1 -Hooks` to opt into the local
 pre-commit check, or `./scripts/install-hooks.ps1` if you already ran setup.
@@ -92,19 +86,21 @@ The native application uses [Rune](https://github.com/anomalyco/rune). The fonts
 images and UI sounds are embedded in the executable. The workspace pins Rune
 and its upstream patches to a single Git revision.
 
-## Existing installations
+## App data and backups
 
-Riot Switcher reads the existing per-user data at
-`%APPDATA%\Godot\app_userdata\Riot Switcher`. That folder holds the profile JSON,
-saved Riot sessions, preferences and uploaded backgrounds. Exit the previous
-launcher before opening the native app. Use `RIOT_SWITCHER_DATA_DIR` with an
-absolute path to open a separate data folder. This setting alone does **not**
-isolate Riot Client or Vanguard. Use preview mode for UI work.
+Riot Switcher stores profiles, saved Riot sessions, preferences and uploaded
+backgrounds in `%APPDATA%\Riot Switcher`. When upgrading from an older build,
+expect a fresh account list. This version does not migrate old data or import
+old backups. Existing data is left in place. Fully exit the old launcher
+before starting this one: both versions manage the same live Riot session.
 
-Encrypted v2 account backups can be opened by both builds. The native app also
-reads v1 backups after confirmation. Restoring a backup replaces the account
-list, saved profile directories and uploaded backgrounds. The current app
-settings stay in place.
+Use `RIOT_SWITCHER_DATA_DIR` with an absolute path to open a separate data
+folder. This does **not** isolate Riot Client or Vanguard. Use preview mode
+for UI work.
+
+Account backups are encrypted with a password. Restoring a backup replaces the
+account list, saved profiles and uploaded backgrounds. Current app settings
+stay in place.
 
 ## Development checks
 
@@ -114,15 +110,15 @@ and a fake Riot client; they don't require a Riot install or login. To focus on
 switching behavior, run this from the repository root:
 
 ```powershell
-cargo +1.99.1-x86_64-pc-windows-msvc test --manifest-path verified/Cargo.toml --locked -p riot-switcher session::tests
+cargo test --locked -p riot-switcher session::tests
 ```
 
 | Working on | Start here |
 | --- | --- |
-| Views, input and native app lifecycle | [`ui.rs`](verified/desktop/src/ui.rs), [`main.rs`](verified/desktop/src/main.rs) |
-| Profiles, Windows path containment and publication rollback | [`store.rs`](verified/desktop/src/store.rs), [`storage`](verified/storage/src/lib.rs), [`file_change.rs`](verified/desktop/src/file_change.rs) |
-| Switching, patchlines and shared preferences | [`session.rs`](verified/desktop/src/session.rs), [`preferences.rs`](verified/desktop/src/preferences.rs) |
-| Proof guarantees and what still requires Windows integration testing | [`verified/README.md`](verified/README.md) |
+| Views, input and native app lifecycle | [`ui.rs`](crates/desktop/src/ui.rs), [`main.rs`](crates/desktop/src/main.rs) |
+| Profiles, Windows path containment and publication rollback | [`store.rs`](crates/desktop/src/store.rs), [`storage`](crates/storage/src/lib.rs), [`file_change.rs`](crates/desktop/src/file_change.rs) |
+| Switching, patchlines and shared preferences | [`session.rs`](crates/desktop/src/session.rs), [`preferences.rs`](crates/desktop/src/preferences.rs) |
+| Proof guarantees and what still requires Windows integration testing | [Verified contracts](crates/verified-core/README.md) |
 
 ### Safe UI reproduction
 
@@ -131,7 +127,7 @@ After a full build, start the debug app with fresh sample Live and PBE profiles:
 ```powershell
 $env:RIOT_SWITCHER_PREVIEW = '1'
 $env:RIOT_SWITCHER_DIAGNOSTICS = '1'  # optional: app failure stages and I/O kinds on stderr
-./verified/target/debug/riot-switcher.exe
+./target/debug/riot-switcher.exe
 Remove-Item Env:RIOT_SWITCHER_PREVIEW, Env:RIOT_SWITCHER_DIAGNOSTICS
 ```
 
@@ -139,16 +135,16 @@ Preview ignores the normal data directory and throws away profile edits on exit.
 It disables session switching, Riot log cleanup, Vanguard, updates, and account
 backup import/export. Debug command-line tooling also uses preview data by
 default. For a screenshot, run
-`./verified/target/debug/riot-switcher.exe --snap accounts.png`. Diagnostics
+`./target/debug/riot-switcher.exe --snap target/accounts.png`. Diagnostics
 from the app omit raw errors, paths, account names and tokens; the UI still
 shows detailed errors, so check screenshots for private data outside preview.
 
 ### Local release gate
 
-Update the version in [`verified/desktop/Cargo.toml`](verified/desktop/Cargo.toml)
+Update the version in [`crates/desktop/Cargo.toml`](crates/desktop/Cargo.toml)
 and the workspace lockfile together. Before tagging, run
 `./scripts/check.ps1 -Full -ReleaseTag vX.Y.Z` with the intended tag, then smoke
-check `verified/target/release/riot-switcher.exe` with `RIOT_SWITCHER_PREVIEW=1`.
+check `target/release/riot-switcher.exe` with `RIOT_SWITCHER_PREVIEW=1`.
 The real Riot login and session round trip still needs a separate manual check
 with a test account when changing that integration.
 

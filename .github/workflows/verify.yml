@@ -18,10 +18,7 @@ jobs:
         with:
           persist-credentials: false
           lfs: true
-      - name: Install pinned Rust
-        run: |
-          rustup toolchain install 1.99.1-x86_64-pc-windows-msvc `
-            --profile minimal --component clippy --component rustfmt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       - name: Run the same check as the local hook
         run: ./scripts/check.ps1

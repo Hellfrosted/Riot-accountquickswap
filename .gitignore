@@ -1,30 +1,12 @@
-# Local artifacts from older checkouts
-.godot/
+/target/
 
-# Rust build outputs
-/verified/target/
-
-# Build Artifacts & Backups
+# Keep local binaries, diagnostics and account data out of Git.
 *.exe
-*.pck
-*.tmp
-/build/*
+*.log
+**/data/profiles_data.json
+**/data/configs.json
+**/profiles/
+**/riotswitcher.lock
 
-# User Data & sensitive configs
-Data/profiles_data.json
-Data/configs.json
-UserBackground/
-profiles/
-
-# OS specific
 .DS_Store
 Thumbs.db
-
-# Python
-__pycache__/
-
-# Logs
-*.log
-
-# Export presets (contains absolute paths)
-export_presets.cfg

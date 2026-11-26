@@ -20,7 +20,8 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     git lfs pull
     if ($LASTEXITCODE -ne 0) { throw 'Git LFS could not hydrate the assets.' }
-    rustup toolchain install 1.99.1-x86_64-pc-windows-msvc --profile minimal --component clippy --component rustfmt
+    # With no explicit toolchain, Rustup reads the pin and components from rust-toolchain.toml.
+    rustup toolchain install --no-self-update
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the pinned Rust toolchain.' }
     if ($Hooks) { & (Join-Path $PSScriptRoot 'install-hooks.ps1') }
 } finally {

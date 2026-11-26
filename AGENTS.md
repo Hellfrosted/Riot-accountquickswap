@@ -4,7 +4,8 @@ Follow the AI Usage and build requirements in [README.md](README.md). The human
 reviews and owns changes. Commit, push or open a PR only when asked. Run
 `./scripts/check.ps1` before handing work back and use `-Full` for release or
 build changes. Keep Rust and Verus on the Windows x64 pins. Build, check and
-Clippy use `--locked`. Keep the Cargo target and output directory defaults.
+Clippy use `--locked`. Build from the workspace root with Cargo defaults so
+binaries, intermediates and the Verus cache stay in `target/`.
 
 ## Invariants
 
@@ -24,17 +25,17 @@ Clippy use `--locked`. Keep the Cargo target and output directory defaults.
   untrusted for capture until this app launches the account.
 - **Patchlines.** A profile's explicit `use_pbe` takes precedence over `UsePbe`.
   PBE has its own League install, preferences and lockfile.
-- **Release.** Keep the version in `verified/desktop/Cargo.toml` aligned with the
+- **Release.** Keep the version in `crates/desktop/Cargo.toml` aligned with the
   release tag. Preserve LFS-managed source assets and the pinned Rune revision.
 
 ## Where to work
 
-- `verified/desktop/src/ui.rs` holds Rune views and input handling. `main.rs`
+- `crates/desktop/src/ui.rs` holds Rune views and input handling. `main.rs`
   coordinates background work and owns native app state.
-- `verified/desktop/src/store.rs` owns persisted profiles and configuration.
+- `crates/desktop/src/store.rs` owns persisted profiles and configuration.
   `file_change.rs` stages replacements and rolls back failed publications.
 - `session.rs`, `preferences.rs`, `video.rs`, `lcu.rs`, `presence.rs` and
   `backup.rs` implement the named desktop features.
-- [Verified contracts](verified/README.md) lists the exact guarantee of each
+- [Verified contracts](crates/verified-core/README.md) lists the exact guarantee of each
   executable policy. Read it before changing a proof or describing coverage.
-  Only `verified/verify.ps1` invokes Verus. Keep the pre-commit checks enabled.
+  Run Verus through `scripts/verify.ps1`. Keep the pre-commit checks enabled.

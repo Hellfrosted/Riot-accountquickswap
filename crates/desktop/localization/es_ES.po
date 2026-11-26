@@ -1,0 +1,107 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: Riot Switcher\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8-bit\n"
+"Language: es_ES\n"
+
+msgid "x"
+msgstr "x"
+
+msgid "-"
+msgstr "-"
+
+msgid "delete"
+msgstr "eliminar"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Vanguard"
+msgstr "Vanguard"
+
+msgid "Start"
+msgstr "Iniciar"
+
+msgid "Stop"
+msgstr "Detener"
+
+msgid "Delete all profiles"
+msgstr "Eliminar todos los perfiles"
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Riot"
+msgstr "Riot"
+
+msgid "Switcher"
+msgstr "Switcher"
+
+msgid "0.2"
+msgstr "0.2"
+
+msgid "Add an account"
+msgstr "Añadir cuenta"
+
+msgid "name"
+msgstr "nombre"
+
+msgid "create"
+msgstr "crear"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Preview"
+msgstr "Vista previa"
+
+msgid "Clean"
+msgstr "Limpiar"
+
+msgid "Export"
+msgstr "Exportar"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Exit"
+msgstr "Salir"
+
+msgid "Unranked"
+msgstr "Sin rango"
+
+msgid "Close"
+msgstr "Cerrar"
+
+msgid "Error"
+msgstr "Error"
+
+msgid "Window size"
+msgstr "Tamaño de ventana"
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "League Client"
+msgstr "League Client"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Enter the backup password"
+msgstr "Introduce la contraseña de la copia"
+
+msgid "Password"
+msgstr "Contraseña"
+
+msgid "Confirm password"
+msgstr "Confirmar contraseña"
+
+msgid "Wrong password or damaged backup file."
+msgstr "Contraseña incorrecta o archivo de copia dañado."
