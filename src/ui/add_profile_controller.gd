@@ -45,12 +45,12 @@ var _backgrounds_loaded: bool = false
 
 var _upload_bar_bg: Panel = null
 var _upload_file_hint: Label = null
-var _patchline_toggle: CheckButton = null
+var _launch_picker: LaunchPicker
 var _cascade_tweens: Array[Tween] = []
 
 
 
-const TOTAL_PRESET_BACKGROUNDS := 20
+const ProfileBackgrounds = preload("res://src/ui/profile_backgrounds.gd")
 const DIVIDER_TEX: Texture2D = preload("res://assets/icons/hextech/title_divider.png")
 const ADD_ICON_TEX: Texture2D = preload("res://assets/icons/ui/icon_add.svg")
 const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
@@ -379,28 +379,11 @@ func _ensure_layout_and_backgrounds() -> void:
 		var old_game_option := creation_node.get_node_or_null("game_mode_option")
 		if old_game_option:
 			old_game_option.queue_free()
-		_patchline_toggle = CheckButton.new()
-		_patchline_toggle.name = "PatchlineToggle"
-		_patchline_toggle.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		_patchline_toggle.offset_left = 212.0
-		_patchline_toggle.offset_top = 0.0
-		_patchline_toggle.offset_right = 418.0
-		_patchline_toggle.offset_bottom = 44.0
-		_patchline_toggle.tooltip_text = "Choose Live or PBE for this account."
-		_patchline_toggle.toggled.connect(_on_patchline_toggled)
-		creation_node.add_child(_patchline_toggle)
-		_patchline_toggle.add_theme_font_override("font", FONT_DISPLAY)
-		_patchline_toggle.add_theme_font_size_override("font_size", 16)
-		var opt_dis := _create_hextech_fancy_box(
-			Color(0.0039, 0.0392, 0.0745, 0.7),
-			Color(0.4706, 0.3529, 0.1569, 0.45),
-			8, 0, 0, 8,
-			0.0, 0.0, 0.0, 0.0,
-			false,
-			1, 1
-		)
-		opt_dis.content_margin_left = 14.0
-		opt_dis.content_margin_right = 14.0
+		for caption in ["Label", "Label2"]:
+			creation_node.get_node(caption).queue_free()
+		_launch_picker = LaunchPicker.new()
+		_launch_picker.position.y = -13.0
+		creation_node.add_child(_launch_picker)
 
 		if _create_button:
 			_create_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -429,9 +412,9 @@ func _ensure_layout_and_backgrounds() -> void:
 
 	if _error_node:
 		_error_node.offset_left = 133.0
-		_error_node.offset_top = 602.0
-		_error_node.offset_right = 338.0
-		_error_node.offset_bottom = 646.0
+		_error_node.offset_top = 652.0
+		_error_node.offset_right = 725.0
+		_error_node.offset_bottom = 694.0
 
 	if not _backgrounds_container or not bg_select:
 		return
@@ -493,7 +476,7 @@ func _ensure_layout_and_backgrounds() -> void:
 	if _backgrounds_container.get_child_count() > 0:
 		template_panel = _backgrounds_container.get_child(0) as Panel
 
-	while _backgrounds_container.get_child_count() < TOTAL_PRESET_BACKGROUNDS and template_panel:
+	while _backgrounds_container.get_child_count() < ProfileBackgrounds.COUNT and template_panel:
 		var next_num := _backgrounds_container.get_child_count() + 1
 		var dup := template_panel.duplicate() as Panel
 		dup.name = "bgexample%d" % next_num
@@ -644,15 +627,9 @@ func _set_input_box_focused(_panel: Panel, _focused: bool) -> void:
 	return
 
 
-func _on_patchline_toggled(use_pbe: bool) -> void:
-	_patchline_toggle.text = "PBE" if use_pbe else "Live"
-
-
 func reset_form() -> void:
 	_hide_error()
-	if _patchline_toggle:
-		_patchline_toggle.set_pressed_no_signal(bool(ConfigManager.get_value("UsePbe", false)))
-		_on_patchline_toggled(_patchline_toggle.button_pressed)
+	_launch_picker.load_value(bool(ConfigManager.get_value("UsePbe", false)))
 	_name_input.text = ""
 	if _description_input:
 		_description_input.text = ""
@@ -678,7 +655,7 @@ func _load_background_images() -> void:
 		if not button:
 			continue
 		index += 1
-		var image_path := "res://assets/backgrounds/profiles_bg/%d.webp" % index
+		var image_path := ProfileBackgrounds.path_for(index)
 		if ResourceLoader.exists(image_path):
 			var texture := load(image_path) as Texture2D
 			_background_textures.append(texture)
@@ -799,7 +776,7 @@ func _on_create_button_pressed() -> void:
 
 	_hide_error()
 	var background_path := _resolve_background_path()
-	var use_pbe := _patchline_toggle != null and _patchline_toggle.button_pressed
+	var use_pbe := bool(_launch_picker.selected_pbe())
 	if not profile_manager.add_profile(profile_name, background_path, has_custom_name, description, use_pbe):
 		_show_error("Failed to create profile! Check logs.")
 		return

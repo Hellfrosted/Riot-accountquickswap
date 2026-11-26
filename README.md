@@ -87,6 +87,17 @@ GDScript fallback when the native extension is missing.
 
 Then open the project in the Godot editor. The Catui Builder addon adds a panel at the bottom of the editor: pick the engine modules you want and press Build. The result is a lightweight Godot template used to export Riot Switcher. The template must retain GDExtension support. Release exports also require the release DLL built above.
 
+## Development checks
+
+From the repository root, in PowerShell 7+:
+
+```powershell
+./scripts/check.ps1          # formatting, clippy, headless tests
+./scripts/check.ps1 -Full    # also runs the Verus proof and debug/release builds
+```
+
+The tests in `tests/run_tests.gd` are dependency-free and run through Godot's headless script mode. They cover the pure path helpers that the Verus proof does not reach. `scripts/install-hooks.ps1` is opt-in: it points `core.hooksPath` at the tracked `.githooks` directory so the fast checks run before each commit. See `AGENTS.md` for agent-facing rules, invariants and the profile lifecycle.
+
 ## AI Usage
 
 Generative AI is strictly prohibited. AI assisted tools are allowed for development tasks such as research, debugging, documentation and code assistance. Contributions must always be understood, reviewed and maintained by the person submitting them. Be efficient, but not dumb. Vibe coded contributions are not accepted.

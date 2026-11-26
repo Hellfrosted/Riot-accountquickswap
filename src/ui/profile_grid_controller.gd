@@ -4,11 +4,12 @@ extends GridContainer
 # Builds the profile cards and orchestrates starting/stopping profiles.
 
 signal edit_profile_requested(profile_data: Dictionary)
+signal activity_changed(message: String)
+signal operation_changed(busy: bool)
 
 const PROFILE_BUTTON_SCENE: PackedScene = preload("res://scenes/components/profile_button.tscn")
 const DEFAULT_BG_PATH := "res://assets/backgrounds/default_bg.webp"
 const CLIENT_EXE := "RiotClientServices.exe"
-const LAUNCH_ARGS: Array[String] = ["--launch-product=league_of_legends"]
 
 @export var card_size: Vector2 = Vector2(181, 50)
 const HYSTERESIS_FACTOR := 0.20 # 15px deadband on 75px pitch to completely prevent jitter
@@ -26,7 +27,8 @@ var riot_client_location: String = ""
 var _active_button: Control = null
 var _running_profile_name: String = "" # Survives grid repopulation.
 var _worker: Thread = null
-var _progress_tween: Tween = null
+var _recovered_session := false
+var _recovery_dialog: ConfirmationDialog
 var _lcu_injector: LcuInjector = null
 
 # Live settings watchdog state (watches League/Config while a profile runs)
@@ -53,7 +55,7 @@ func _ready() -> void:
 	_lcu_injector.summoner_stats_fetched.connect(_on_summoner_stats_fetched)
 	add_child(_lcu_injector)
 
-	# Kick the first process snapshot off-thread at boot so the presence watchdog and startup adoption never have to spawn tasklist on the UI.
+	# Warm the process cache off-thread for presence monitoring.
 	RiotProcesses.warm_up()
 
 	_settings_watchdog = Timer.new()
@@ -73,12 +75,13 @@ func set_dependencies(pm: Node, client_location: String) -> void:
 		profile_manager.profiles_updated.connect(_populate_profile_buttons)
 	_adopt_running_profile_from_config()
 	_populate_profile_buttons()
-	if not _running_profile_name.is_empty():
-		_start_settings_watchdog()
-		_start_lcu_watchdog(_running_profile_name)
+	if _recovered_session:
+		activity_changed.emit("Recovered session · %s · Choose what to save when stopping or switching." % _running_profile_name)
+	elif _cards.is_empty():
+		activity_changed.emit("No accounts yet. Use Add account to get started.")
 
 
-# If a client was left running when the app last exited (or crashed) and the client process is still alive, adopt that profile as "running" so switching to another profile saves its session first instead of silently killing it.
+# LastRunningProfile owns the live files until a verified stop saves them, even if Riot has exited.
 func _adopt_running_profile_from_config() -> void:
 	var last_running: String = ConfigManager.get_value(CONFIG_KEY_LAST_RUNNING, "")
 	if last_running.is_empty():
@@ -86,18 +89,16 @@ func _adopt_running_profile_from_config() -> void:
 	if not profile_manager.has_profile(last_running):
 		ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
 		return
-	if not RiotProcesses.is_running(CLIENT_EXE) and not RiotProcesses.is_running("LeagueClient.exe"):
-		ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
-		return
 	_running_profile_name = last_running
-	print("ProfileGridController: Adopted running profile '%s' from the previous session." % last_running)
+	_recovered_session = true
+	print("ProfileGridController: Recovered session owner '%s'." % last_running)
 
 
 func update_riot_client_location(client_location: String) -> void:
 	riot_client_location = client_location
 
 
-# Name of the profile whose client is currently running, or "".
+# Name of the profile that owns the live session, or "".
 func get_running_profile_name() -> String:
 	return _running_profile_name
 
@@ -111,32 +112,12 @@ func _use_pbe_for_profile(profile_name: String) -> bool:
 	return bool(ConfigManager.get_value("UsePbe", false))
 
 
-func _build_launch_args(profile_name: String) -> Array[String]:
-	var args: Array[String] = LAUNCH_ARGS.duplicate()
-	var patchline := Constants.PATCHLINE_PBE if _use_pbe_for_profile(profile_name) else Constants.PATCHLINE_LIVE
-	args.append("--launch-patchline=%s" % patchline)
-	return args
-
-
-# Best-effort save of the running profile's session (used before quitting).
+# Best-effort tray/quit save. A recovered owner is unverified and requires a user choice.
 func save_running_session() -> void:
-	if not profile_manager:
-		return
-	_join_worker()
-
-	var confirmed_running: bool = not _running_profile_name.is_empty() and is_instance_valid(_active_button) and _active_button.client_is_running
-	if not confirmed_running and not _running_profile_name.is_empty() and not is_instance_valid(_active_button):
-		# The button reference was lost (grid rebuilt/torn down), fall back to the process table so a live client's session is still saved.
-		confirmed_running = RiotProcesses.is_running(CLIENT_EXE)
-
-	# The live League/Config folder still belongs to the last running profile even when the client already exited, so always capture the shared game settings (source profile updates included) before quitting.
-	if not _running_profile_name.is_empty():
-		_save_shared_game_settings(_running_profile_name)
-
-	if not confirmed_running:
-		ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
+	if not profile_manager or is_busy() or _recovered_session or _running_profile_name.is_empty():
 		return
 
+	_save_shared_game_settings(_running_profile_name)
 	profile_manager.save_profile_session(_running_profile_name, riot_client_location)
 	RiotClientSettingsSync.capture_from_live(riot_client_location)
 
@@ -190,6 +171,7 @@ func _populate_profile_buttons() -> void:
 	# Safety net: the profile backing the running state was removed.
 	if not running_still_exists:
 		_running_profile_name = ""
+		_recovered_session = false
 
 	if is_visible_in_tree():
 		call_deferred("play_cascade_entrance")
@@ -198,6 +180,12 @@ func _populate_profile_buttons() -> void:
 func _create_profile_button(profile_data: Dictionary, slot_index: int, backgrounds: Dictionary) -> void:
 	var button: Control = PROFILE_BUTTON_SCENE.instantiate()
 	button.profile_data = profile_data
+	var play_button := button.find_child("Button", true, false) as Button
+	if play_button:
+		var channel := "App default"
+		if profile_data.has("use_pbe"):
+			channel = "PBE" if bool(profile_data["use_pbe"]) else "Live"
+		play_button.tooltip_text = "Riot Client · %s\nStarting, switching, or stopping closes Riot Client, League, TFT, and VALORANT. Finish any active match first." % channel
 	button.name = "profile_" + profile_data.get("directory_name", "unknown")
 	button.position = get_slot_position(slot_index)
 	button.custom_minimum_size = card_size
@@ -231,7 +219,6 @@ func _create_profile_button(profile_data: Dictionary, slot_index: int, backgroun
 	if profile_data.get("profile_name") == _running_profile_name:
 		_active_button = button
 		button.confirm_started()
-		_disable_other_buttons(button)
 
 
 # Plays a crisp, staggered cascade entrance animation for all cards in the grid.
@@ -295,7 +282,7 @@ func is_dragging_card() -> bool:
 
 # Starts dragging the actual card with elevation, bounce scale, and dynamic tilt.
 func start_card_drag(card: Control, mouse_pos: Vector2) -> void:
-	if _is_busy() or not is_instance_valid(card) or _dragged_card != null or _is_snapping:
+	if is_busy() or not is_instance_valid(card) or _dragged_card != null or _is_snapping:
 		return
 
 	ProfileButton.is_any_card_dragging = true
@@ -479,7 +466,7 @@ func _cleanup_drag() -> void:
 func reorder_profile_card(source_card: Control, target_index: int) -> void:
 	if not is_instance_valid(source_card) or not profile_manager:
 		return
-	if _is_busy():
+	if is_busy():
 		return
 
 	var current_index := _cards.find(source_card)
@@ -504,20 +491,22 @@ func reorder_profile_card(source_card: Control, target_index: int) -> void:
 
 
 func _on_profile_client_toggled(button: Control, is_starting: bool) -> void:
-	if not is_instance_valid(button) or not profile_manager:
+	if not is_instance_valid(button):
 		return
-	if _is_busy():
-		printerr("ProfileGridController: Another operation is in progress.")
-		button.reset_toggle_state()
+	if not profile_manager or is_busy() or is_dragging_card() or (is_instance_valid(_recovery_dialog) and _recovery_dialog.visible) or (not is_starting and button != _active_button):
+		if button == _active_button:
+			button.confirm_started()
+		else:
+			button.reset_toggle_state()
 		return
 	if is_starting:
 		_begin_start(button)
 	else:
-		_begin_stop(button)
+		_request_operation(button)
 
 
 func _on_profile_delete_requested(button: Control) -> void:
-	if not is_instance_valid(button) or not profile_manager:
+	if is_busy() or not is_instance_valid(button) or not profile_manager:
 		return
 	var profile_name: String = button.profile_name
 	if not profile_manager.delete_profile(profile_name):
@@ -525,12 +514,11 @@ func _on_profile_delete_requested(button: Control) -> void:
 	if _active_button == button:
 		_active_button = null
 		_running_profile_name = ""
-		_enable_all_buttons()
 	# ProfileManager emits profiles_updated, which rebuilds the grid.
 
 
 func _on_profile_edit_requested(button: Control) -> void:
-	if not is_instance_valid(button) or button.profile_data.is_empty():
+	if is_busy() or not is_instance_valid(button) or button.profile_data.is_empty():
 		return
 	edit_profile_requested.emit(button.profile_data)
 
@@ -576,168 +564,190 @@ func _start_lcu_watchdog(profile_name: String) -> void:
 
 
 func _begin_start(button: Control) -> void:
-	# Validate everything before touching files or killing processes.
-	if riot_client_location.is_empty():
-		printerr("ProfileGridController: Riot Client location is not set.")
-		button.reset_toggle_state()
-		return
 	var executable_path := riot_client_location.path_join(CLIENT_EXE)
-	if not FileAccess.file_exists(executable_path):
-		printerr("ProfileGridController: Riot Client executable not found at: ", executable_path)
+	if riot_client_location.is_empty() or not FileAccess.file_exists(executable_path):
 		button.reset_toggle_state()
+		activity_changed.emit("Riot Client not found. Set its location before launching.")
+		return
+	_request_operation(button, executable_path)
+
+
+func _request_operation(button: Control, executable_path: String = "") -> void:
+	if not _recovered_session:
+		_begin_operation(button, executable_path)
 		return
 
-	var previous_profile := _running_profile_name
-	_active_button = button
-	_running_profile_name = button.profile_name
-	# Lock the settings UI while a swap is in flight: changing the sync toggle or the source profile mid-swap would race with the worker thread.
-	ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, button.profile_name)
-	_disable_other_buttons(button)
-	_update_progress_bar(button, 15, true)
+	if button == _active_button:
+		button.confirm_started()
+	else:
+		button.reset_toggle_state()
 
-	if PresenceManager != null:
-		PresenceManager.stop_proxy()
+	var owner := _running_profile_name
+	var dialog := ConfirmationDialog.new()
+	_recovery_dialog = dialog
+	dialog.title = "Check recovered session"
+	dialog.dialog_text = "Switcher last used %s. If you signed into a different account outside Switcher, keep the existing backup.\n\nContinuing closes Riot Client and any running Riot games." % owner
+	dialog.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialog.get_label().custom_minimum_size.x = 370
+	dialog.ok_button_text = "Save recovered session"
+	dialog.add_button("Keep existing backup", true, "keep_backup")
+	add_child(dialog)
+	dialog.confirmed.connect(_resolve_recovery.bind(button, executable_path, owner, true))
+	dialog.custom_action.connect(func(action: StringName) -> void:
+		if action == &"keep_backup":
+			_resolve_recovery(button, executable_path, owner, false)
+	)
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			dialog.queue_free()
+	)
+	dialog.popup_centered()
+	dialog.get_cancel_button().grab_focus()
+
+
+func _resolve_recovery(button: Variant, executable_path: String, owner: String, save_previous: bool) -> void:
+	_recovery_dialog.hide()
+	if not is_busy() and _recovered_session and _running_profile_name == owner and is_instance_valid(button) and button in _cards:
+		_begin_operation(button, executable_path, save_previous)
+
+
+func _begin_operation(button: Control, executable_path: String, save_previous: bool = true) -> void:
+	var previous := _running_profile_name
+	var next: String = button.profile_name if not executable_path.is_empty() else ""
+	_worker = Thread.new()
+	_lock_cards(true)
+	operation_changed.emit(true)
+	if next.is_empty():
+		activity_changed.emit("Stopping Riot games and client for %s…" % previous)
+	elif previous.is_empty():
+		activity_changed.emit("Preparing %s · closing Riot games and client…" % next)
+	else:
+		activity_changed.emit("Switching %s → %s · closing Riot games and client…" % [previous, next])
+
+	if _worker.start(_session_worker.bind(previous, next, executable_path, save_previous)) != OK:
+		_worker = null
+		_finish_operation(previous, next, executable_path, "Could not start the session worker.", true)
+		return
+	_stop_settings_watchdog()
 	if _lcu_injector:
 		_lcu_injector.stop()
 
-	_worker = Thread.new()
-	_worker.start(_session_swap_worker.bind(previous_profile, button.profile_name, executable_path))
 
-
-# Worker thread: stop the client, save the previous session, restore the next one.
-func _session_swap_worker(previous_profile: String, next_profile: String, executable_path: String) -> void:
-	RiotProcesses.kill_all()
-	RiotProcesses.wait_until_all_dead()
-	OS.delay_msec(250) # Allow Vanguard and Windows OS handles to fully flush and release
-
-	var success := true
-	if not previous_profile.is_empty() and previous_profile != next_profile:
-		if not profile_manager.save_profile_session(previous_profile, riot_client_location):
-			printerr("ProfileGridController: Failed to save session of '%s'." % previous_profile)
-			success = false
-		_save_shared_game_settings(previous_profile)
-		# Capture the shared Riot Client preferences while the live files still
-		# belong to the profile that is closing. Session files stay per-profile.
-		RiotClientSettingsSync.capture_from_live(riot_client_location)
-		OS.delay_msec(100) # Settle saved files on disk
-	if success and not profile_manager.restore_profile_session(next_profile, riot_client_location):
-		printerr("ProfileGridController: Failed to restore session of '%s'." % next_profile)
-		success = false
-	if success:
-		_restore_shared_game_settings(next_profile)
-		# Restore the per-profile session first, then apply the shared client
-		# settings on top so every profile sees the same client preferences.
-		RiotClientSettingsSync.deploy_to_live(riot_client_location)
-		OS.delay_msec(150) # Settle game config files on disk before starting client
-
-	call_deferred("_on_swap_finished", next_profile, executable_path, success)
-
-
-func _on_swap_finished(profile_name: String, executable_path: String, success: bool) -> void:
-	_join_worker()
-	if not success or not is_instance_valid(_active_button) or _active_button.profile_name != profile_name:
-		ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
-		if PresenceManager != null:
-			PresenceManager.stop_proxy()
-		if _lcu_injector:
-			_lcu_injector.stop()
-		_fail_start()
+func _session_worker(previous: String, next: String, executable_path: String, save_previous: bool) -> void:
+	if not RiotProcesses.stop_all_and_wait():
+		_finish_operation.call_deferred(previous, next, executable_path, "Could not verify that Riot games and client closed. Close them manually and retry.", true, true)
 		return
+	_stop_presence_proxy.call_deferred()
 
-	_update_progress_bar(_active_button, 75, true)
+	if not previous.is_empty():
+		if save_previous:
+			_report_activity.call_deferred("Saving session · %s…" % previous)
+			if not profile_manager.save_profile_session(previous, riot_client_location):
+				_finish_operation.call_deferred(previous, next, executable_path, "Riot closed, but %s could not be saved. Retry before switching." % previous, true)
+				return
+			_save_shared_game_settings(previous)
+			RiotClientSettingsSync.capture_from_live(riot_client_location)
+		# Drop the old owner on disk before touching the next profile's live files.
+		if not ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, ""):
+			_finish_operation.call_deferred(previous, next, executable_path, "Could not update the session record. Retry before switching.", true)
+			return
 
-	var launch_args: Array[String] = _build_launch_args(profile_name)
+	if not next.is_empty():
+		_report_activity.call_deferred("Restoring session · %s…" % next)
+		if not profile_manager.restore_profile_session(next, riot_client_location):
+			_finish_operation.call_deferred(previous, next, executable_path, "Could not restore the session for %s." % next, false)
+			return
+		_restore_shared_game_settings(next)
+		RiotClientSettingsSync.deploy_to_live(riot_client_location)
+		OS.delay_msec(150)
+
+	_finish_operation.call_deferred(previous, next, executable_path, "", false, false, save_previous)
+
+
+func _report_activity(message: String) -> void:
+	activity_changed.emit(message)
+
+
+func _stop_presence_proxy() -> void:
+	if PresenceManager != null:
+		PresenceManager.stop_proxy()
+
+
+func _finish_operation(previous: String, next: String, executable_path: String, error: String, retain_previous: bool, resume_watchdogs: bool = false, saved_previous: bool = true) -> void:
+	_join_worker()
+	if not retain_previous:
+		if is_instance_valid(_active_button):
+			_active_button.confirm_stopped()
+		_active_button = null
+		_running_profile_name = ""
+		_recovered_session = false
+	elif resume_watchdogs and not _recovered_session and not previous.is_empty():
+		_start_settings_watchdog()
+		_start_lcu_watchdog(previous)
+
+	if error.is_empty() and not next.is_empty():
+		activity_changed.emit("Launching Riot Client · %s…" % next)
+		error = _launch_restored_profile(next, executable_path)
+
+	if not error.is_empty():
+		for card in _cards:
+			if card.profile_name == next:
+				card.reset_toggle_state()
+		if retain_previous and is_instance_valid(_active_button):
+			_active_button.confirm_started()
+		activity_changed.emit(error)
+	elif next.is_empty():
+		activity_changed.emit(("Session saved · %s" if saved_previous else "Existing backup kept · %s") % previous)
+	else:
+		activity_changed.emit("Riot Client started · %s" % next)
+
+	_lock_cards(false)
+	operation_changed.emit(false)
+
+
+func _launch_restored_profile(profile_name: String, executable_path: String) -> String:
+	# A crash immediately after spawning must leave a record for startup adoption.
+	if not ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, profile_name):
+		return "Could not record the session for %s. Riot Client was not launched." % profile_name
+	var patchline := "pbe" if _use_pbe_for_profile(profile_name) else "live"
+	var launch_args: Array[String] = ["--launch-product=league_of_legends", "--launch-patchline=" + patchline]
+	var proxy_started := false
 	if PresenceManager != null and PresenceManager.is_appear_offline_enabled():
-		if PresenceManager.start_proxy():
+		proxy_started = PresenceManager.start_proxy()
+		if proxy_started:
 			launch_args = PresenceManager.get_launch_args(launch_args)
-		else:
-			printerr("ProfileGridController: Failed to start PresenceManager proxy.")
 
 	var pid := OS.create_process(executable_path, launch_args)
 	if pid < 0:
-		printerr("ProfileGridController: Failed to launch Riot Client. Error: ", pid)
-		if PresenceManager != null:
+		if proxy_started:
 			PresenceManager.stop_proxy()
-		if _lcu_injector:
-			_lcu_injector.stop()
+		# Nothing started, and the restored session already has a backup.
 		ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
-		_fail_start()
-		return
-
-	if PresenceManager != null and PresenceManager.is_appear_offline_enabled():
+		return "Riot Client could not be launched for %s." % profile_name
+	if proxy_started:
 		PresenceManager.notify_client_started(pid)
 
-	_active_button.confirm_started()
+	_running_profile_name = profile_name
+	for card in _cards:
+		if card.profile_name == profile_name:
+			_active_button = card
+			card.confirm_started()
+			break
 	profile_manager.mark_profile_opened(profile_name)
-	ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, profile_name)
-	_update_progress_bar(_active_button, 100, false)
-	print("ProfileGridController: Profile '%s' launched (PID %d)." % [profile_name, pid])
 	_start_settings_watchdog()
-
-	# Trigger real-time LCU API Watchdog for Summoner Stats and Settings Injection
 	_start_lcu_watchdog(profile_name)
+	return ""
 
 
-func _begin_stop(button: Control) -> void:
-	_update_progress_bar(button, 0, false)
-	if PresenceManager != null:
-		PresenceManager.stop_proxy()
-	if _lcu_injector:
-		_lcu_injector.stop()
-	_worker = Thread.new()
-	_worker.start(_session_save_worker.bind(button.profile_name))
-
-
-# Worker thread: stop the client, then save this profile's session.
-func _session_save_worker(profile_name: String) -> void:
-	RiotProcesses.kill_all()
-	RiotProcesses.wait_until_all_dead()
-	OS.delay_msec(250) # Settle OS handles and file locks before session archive
-	var success: bool = profile_manager.save_profile_session(profile_name, riot_client_location)
-	_save_shared_game_settings(profile_name)
-	RiotClientSettingsSync.capture_from_live(riot_client_location)
-	OS.delay_msec(100) # Clean flush
-	call_deferred("_on_save_finished", success)
-
-
-func _on_save_finished(success: bool) -> void:
-	_join_worker()
-	_stop_settings_watchdog()
-	if PresenceManager != null:
-		PresenceManager.stop_proxy()
-	if not success:
-		printerr("ProfileGridController: Session save finished with errors.")
-	# The worker killed the client, so nothing is running anymore.
-	ConfigManager.set_value_and_save(CONFIG_KEY_LAST_RUNNING, "")
-	if is_instance_valid(_active_button):
-		_active_button.confirm_stopped()
-		_update_progress_bar(_active_button, 0, false)
-	_active_button = null
-	_running_profile_name = ""
-	_enable_all_buttons()
-
-
-
-func _fail_start() -> void:
-	_stop_settings_watchdog()
-	if is_instance_valid(_active_button):
-		_active_button.reset_toggle_state()
-		_update_progress_bar(_active_button, 0, false)
-	_active_button = null
-	_running_profile_name = ""
-	_enable_all_buttons()
-
-
-func _is_busy() -> bool:
-	return _worker != null and _worker.is_alive()
+func is_busy() -> bool:
+	return _worker != null
 
 
 func _join_worker() -> void:
 	if _worker:
-		if _worker.is_alive():
+		if _worker.is_started():
 			_worker.wait_to_finish()
 		_worker = null
-
 
 
 func _sync_settings_enabled() -> bool:
@@ -766,7 +776,7 @@ func _stop_settings_watchdog() -> void:
 
 # Polls the live League/Config files while a profile is running.
 func _on_settings_watchdog_tick() -> void:
-	if _is_busy() or _running_profile_name.is_empty():
+	if is_busy() or _running_profile_name.is_empty():
 		return
 
 	if not _sync_settings_enabled():
@@ -904,7 +914,7 @@ func _save_shared_game_settings(profile_name: String) -> void:
 
 
 # Restores game settings into live League/Config before launch.
-func _restore_shared_game_settings(next_profile: String = "") -> void:
+func _restore_shared_game_settings(next_profile: String) -> void:
 	var league_dir := LeagueSettingsSync.find_league_dir(riot_client_location, _use_pbe_for_profile(next_profile))
 	var live_config_dir := league_dir.path_join("Config") if not league_dir.is_empty() else ""
 	if live_config_dir.is_empty():
@@ -962,48 +972,9 @@ func _load_texture(path: String) -> Texture2D:
 	return load(DEFAULT_BG_PATH)
 
 
-func _update_progress_bar(button: Control, value: float, bar_visible: bool) -> void:
-	if not is_instance_valid(button):
-		return
-	var progress_bar := button.get_node_or_null("card/Panel/ProgressBar")
-	if not progress_bar is ProgressBar:
-		return
-
-	if _progress_tween and _progress_tween.is_valid():
-		_progress_tween.kill()
-
-	if bar_visible:
-		progress_bar.visible = true
-		progress_bar.modulate.a = 1.0
-		var duration := remap(absf(value - progress_bar.value), 0.0, 100.0, 0.0, 1.2)
-		_progress_tween = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		_progress_tween.tween_property(progress_bar, "value", value, duration)
-	else:
-		# Fill to target then fade out.
-		var duration := remap(absf(value - progress_bar.value), 0.0, 100.0, 0.0, 1.2)
-		_progress_tween = create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-		_progress_tween.tween_property(progress_bar, "value", value, duration)
-		_progress_tween.tween_property(progress_bar, "modulate:a", 0.0, 0.3).set_delay(0.15)
-		_progress_tween.tween_callback(func(): progress_bar.visible = false)
-
-
-func _enable_all_buttons() -> void:
-	var idx := 0
-	for child in get_children():
-		if child.has_method("set_interactable"):
-			child.set_interactable(true, idx * 0.03)
-			idx += 1
-
-
-func _disable_other_buttons(active_button: Control) -> void:
-	var idx := 0
-	for child in get_children():
-		if child.has_method("set_interactable"):
-			if child == active_button:
-				child.set_interactable(true, 0.0)
-			else:
-				child.set_interactable(false, idx * 0.025)
-				idx += 1
+func _lock_cards(locked: bool) -> void:
+	for card in _cards:
+		card.set_interactable(not locked)
 
 
 func _exit_tree() -> void:

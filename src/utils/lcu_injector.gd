@@ -413,23 +413,33 @@ func _parse_ranked_response() -> void:
 	if not json_var is Dictionary:
 		return
 	var data: Dictionary = json_var
-	var queues = data.get("queues", [])
-	var best_queue: Dictionary = {}
-	if queues is Array:
-		# Priority 1: RANKED_SOLO_5x5
-		for q in queues:
-			if q is Dictionary and str(q.get("queueType", "")) == "RANKED_SOLO_5x5":
-				best_queue = q
-				break
-		# Priority 2: Fallback to any queue with a valid tier (e.g. RANKED_FLEX_SR)
-		if best_queue.is_empty() or str(best_queue.get("tier", "UNRANKED")).to_upper() == "UNRANKED":
-			for q in queues:
-				if q is Dictionary:
-					var t := str(q.get("tier", "")).to_upper()
-					if not t.is_empty() and t != "UNRANKED" and t != "NONE" and t != "NA":
-						best_queue = q
-						break
+	var queues: Variant = data.get("queues")
+	if not queues is Array:
+		return
+	var solo: Dictionary = {}
+	var flex: Dictionary = {}
+	_captured_stats["tft_rank"] = "Not returned by client"
+	for queue in queues:
+		if not queue is Dictionary:
+			continue
+		match str(queue.get("queueType", "")):
+			"RANKED_TFT":
+				var tft_tier := str(queue.get("tier", "")).strip_edges().to_upper()
+				if tft_tier in ["", "NONE", "NA", "UNRANKED"]:
+					_captured_stats["tft_rank"] = "Unranked"
+				else:
+					var tft_division := str(queue.get("division", "")).strip_edges().to_upper()
+					var tft_name := tft_tier.capitalize()
+					if tft_division not in ["", "NONE", "NA"]:
+						tft_name += " " + tft_division
+					_captured_stats["tft_rank"] = "%s · %d LP" % [tft_name, int(queue.get("leaguePoints", 0))]
+			"RANKED_FLEX_SR":
+				flex = queue
+			"RANKED_SOLO_5x5":
+				solo = queue
 
+	var solo_tier := str(solo.get("tier", "")).strip_edges().to_upper()
+	var best_queue := flex if solo_tier in ["", "NONE", "NA", "UNRANKED"] else solo
 	var tier := str(best_queue.get("tier", "UNRANKED")).to_upper().strip_edges()
 	if tier.is_empty() or tier == "NONE" or tier == "NA":
 		tier = "UNRANKED"

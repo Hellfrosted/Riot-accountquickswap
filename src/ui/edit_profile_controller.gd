@@ -31,10 +31,11 @@ var _modal_backgrounds_loaded: bool = false
 @onready var _save_button: Button = $Panel/actions/save_button if has_node("Panel/actions/save_button") else find_child("save_button", true, false)
 @onready var _error_label: Label = $Panel/error/Label if has_node("Panel/error/Label") else find_child("Label", true, false)
 
-var _pbe_check: CheckButton = null
+var _launch_picker: LaunchPicker
+var _valorant_rank := LineEdit.new()
 
 
-const TOTAL_PRESET_BACKGROUNDS := 20
+const ProfileBackgrounds = preload("res://src/ui/profile_backgrounds.gd")
 const DIVIDER_TEX: Texture2D = preload("res://assets/icons/hextech/title_divider.png")
 const ADD_ICON_TEX: Texture2D = preload("res://assets/icons/ui/icon_add.svg")
 const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
@@ -49,7 +50,15 @@ func _ready() -> void:
 		profile_manager = ProfileManager
 
 	_ensure_modal_layout_and_backgrounds()
-	_ensure_pbe_toggle()
+	_launch_picker = LaunchPicker.new()
+	_launch_picker.position = Vector2(540.0, 315.0)
+	_panel.add_child(_launch_picker)
+	_valorant_rank.position = Vector2(540.0, 408.0)
+	_valorant_rank.custom_minimum_size.x = 250.0
+	_valorant_rank.placeholder_text = "VALORANT rank (optional)"
+	_valorant_rank.tooltip_text = "Enter your own rank to show it on the account card. It is not fetched automatically."
+	_valorant_rank.max_length = 24
+	_panel.add_child(_valorant_rank)
 
 	_cancel_button.pressed.connect(close)
 	_cancel_button.set_meta("sfx", &"cancel")
@@ -76,24 +85,6 @@ func _ready() -> void:
 			card_inner_btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	_connect_preset_buttons()
-
-
-func _ensure_pbe_toggle() -> void:
-	if not _panel or _pbe_check != null:
-		return
-	_pbe_check = _panel.get_node_or_null("pbe_check") as CheckButton
-	if _pbe_check:
-		return
-	_pbe_check = CheckButton.new()
-	_pbe_check.name = "pbe_check"
-	_pbe_check.text = "Use PBE (Public Beta Environment)"
-	_pbe_check.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_pbe_check.offset_left = 540.0
-	_pbe_check.offset_top = 315.0
-	_pbe_check.offset_right = 830.0
-	_pbe_check.offset_bottom = 351.0
-	_pbe_check.add_theme_font_size_override("font_size", 13)
-	_panel.add_child(_pbe_check)
 
 
 func _ensure_modal_layout_and_backgrounds() -> void:
@@ -159,7 +150,7 @@ func _ensure_modal_layout_and_backgrounds() -> void:
 	var bg_select := _panel.get_node_or_null("bg_select") as Control if _panel else null
 	if bg_select:
 		bg_select.offset_bottom = 420.0
-	_backgrounds_container.offset_bottom = 250.0
+	_backgrounds_container.offset_bottom = 262.0
 	var upload_node := _panel.get_node_or_null("upload_custom_bg") as Control if _panel else null
 	if upload_node:
 		upload_node.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -250,16 +241,16 @@ func _ensure_modal_layout_and_backgrounds() -> void:
 	if _backgrounds_container.get_child_count() > 0:
 		template_panel = _backgrounds_container.get_child(0) as Panel
 
-	while _backgrounds_container.get_child_count() < TOTAL_PRESET_BACKGROUNDS and template_panel:
+	while _backgrounds_container.get_child_count() < ProfileBackgrounds.COUNT and template_panel:
 		var next_num := _backgrounds_container.get_child_count() + 1
 		var dup := template_panel.duplicate() as Panel
 		dup.name = "bgexample%d" % next_num
 		_backgrounds_container.add_child(dup)
 
 	var card_w := 98.0
-	var card_h := 40.0
+	var card_h := 33.0
 	var gap_x := 8.0
-	var gap_y := 8.0
+	var gap_y := 7.0
 	var children := _backgrounds_container.get_children()
 	for i in range(children.size()):
 		var card := children[i] as Panel
@@ -293,7 +284,7 @@ func _load_modal_background_textures() -> void:
 		var tex_rect := card.get_node_or_null("TextureRect") as TextureRect
 		if not tex_rect or not tex_rect.has_meta("bg_index"):
 			continue
-		var img_path := "res://assets/backgrounds/profiles_bg/%d.webp" % int(tex_rect.get_meta("bg_index"))
+		var img_path := ProfileBackgrounds.path_for(int(tex_rect.get_meta("bg_index")))
 		if ResourceLoader.exists(img_path):
 			tex_rect.texture = load(img_path)
 
@@ -307,7 +298,7 @@ func _connect_preset_buttons() -> void:
 		var btn: Button = bg_panel.get_node_or_null("Button")
 		if btn:
 			var bg_idx := i + 1
-			var path := "res://assets/backgrounds/profiles_bg/%d.webp" % bg_idx
+			var path := ProfileBackgrounds.path_for(bg_idx)
 			btn.pressed.connect(func(): _on_preset_selected(path))
 
 
@@ -318,10 +309,8 @@ func open_edit(profile_data: Dictionary) -> void:
 
 	_load_modal_background_textures()
 	_original_profile_data = profile_data.duplicate()
-	if _pbe_check:
-		var pbe_value: bool = bool(profile_data["use_pbe"]) if profile_data.has("use_pbe") \
-			else bool(ConfigManager.get_value("UsePbe", false))
-		_pbe_check.button_pressed = pbe_value
+	_launch_picker.load_value(profile_data.get("use_pbe"), not profile_data.has("use_pbe"))
+	_valorant_rank.text = str(profile_data.get("valorant_rank", "")).left(24)
 	var current_name: String = profile_data.get("profile_name", "")
 	_current_bg_path = profile_data.get("custom_background_image", "")
 
@@ -533,9 +522,6 @@ func _on_save_pressed() -> void:
 
 	var description: String = _desc_input.text.strip_edges() if _desc_input else ""
 
-	var use_pbe: Variant = null
-	if _pbe_check:
-		use_pbe = _pbe_check.button_pressed
 	var success: bool = profile_manager.update_profile(
 		old_name,
 		new_name,
@@ -543,7 +529,8 @@ func _on_save_pressed() -> void:
 		true,
 		true,
 		description,
-		use_pbe
+		_launch_picker.selected_pbe(),
+		_valorant_rank.text
 	)
 
 	if not success:

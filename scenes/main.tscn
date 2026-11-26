@@ -343,21 +343,71 @@ texture = ExtResource("13_divider")
 expand_mode = 1
 stretch_mode = 5
 
-[node name="GridContainer" type="GridContainer" parent="home" unique_id=1971424930]
+[node name="AccountScroll" type="ScrollContainer" parent="home"]
 layout_mode = 1
-anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 34.0
+offset_left = 17.0
 offset_top = 35.0
-offset_right = -3.0
-offset_bottom = -30.0
-grow_horizontal = 2
-grow_vertical = 2
+offset_bottom = -100.0
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="GridContainer" type="GridContainer" parent="home/AccountScroll" unique_id=1971424930]
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/h_separation = 24
 theme_override_constants/v_separation = 25
 columns = 5
 script = ExtResource("2_gqmmt")
+
+[node name="Activity" type="Panel" parent="home"]
+layout_mode = 1
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 17.0
+offset_top = -86.0
+offset_right = 0.0
+offset_bottom = -4.0
+mouse_filter = 2
+
+[node name="Heading" type="Label" parent="home/Activity"]
+layout_mode = 1
+offset_left = 14.0
+offset_top = 9.0
+offset_right = 230.0
+offset_bottom = 30.0
+theme_override_colors/font_color = Color(0.76, 0.68, 0.55, 1)
+theme_override_fonts/font = ExtResource("9_spiegel")
+theme_override_font_sizes/font_size = 13
+text = "SESSION ACTIVITY"
+
+[node name="Status" type="Label" parent="home/Activity"]
+layout_mode = 1
+anchor_right = 1.0
+offset_left = 14.0
+offset_top = 33.0
+offset_right = -14.0
+offset_bottom = 70.0
+theme_override_fonts/font = ExtResource("9_spiegel")
+theme_override_font_sizes/font_size = 15
+text = ">  Ready. Start an account, or start another to save and switch."
+text_overrun_behavior = 3
+
+[node name="Progress" type="ProgressBar" parent="home/Activity"]
+visible = false
+layout_mode = 1
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 14.0
+offset_top = -12.0
+offset_right = -14.0
+offset_bottom = -8.0
+mouse_filter = 2
+indeterminate = true
+show_percentage = false
 
 [node name="leftmenu_side" type="Control" parent="." unique_id=1813265131]
 z_index = 100
@@ -459,6 +509,7 @@ mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_g3u3r")
 
 [node name="Button" type="Button" parent="leftmenu_side/VBoxContainer/home_button" unique_id=1660540309]
+tooltip_text = "Accounts"
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -505,6 +556,7 @@ mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_g3u3r")
 
 [node name="Button" type="Button" parent="leftmenu_side/VBoxContainer/add_profile_button" unique_id=689044862]
+tooltip_text = "Add account"
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -551,6 +603,7 @@ mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_g3u3r")
 
 [node name="Button" type="Button" parent="leftmenu_side/VBoxContainer/settings_button" unique_id=621349002]
+tooltip_text = "Settings"
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0

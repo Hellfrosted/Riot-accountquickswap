@@ -284,6 +284,11 @@ func _get_button(panel: Control) -> Button:
 	return panel.get_node_or_null("Button") as Button
 
 
+func set_session_controls_locked(locked: bool) -> void:
+	_get_button(_settings_button_panel).disabled = locked
+	_get_button(_add_button_panel).disabled = locked
+
+
 # Programmatically selects Home (used after creating a profile).
 func select_home() -> void:
 	_on_home_button_pressed()

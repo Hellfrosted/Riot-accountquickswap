@@ -57,8 +57,6 @@ var profile_data: Dictionary = {}:
 			_show_hover_info()
 
 var client_is_running := false
-var _pending_toggle_state: bool = false
-var _has_pending_toggle: bool = false
 var _is_interactable := true
 var _is_transitioning := false
 
@@ -95,6 +93,8 @@ var _drag_start_pos := Vector2.ZERO
 @onready var _desc_label: Label = $hover_info/vbox/desc_label if has_node("hover_info/vbox/desc_label") else (find_child("desc_label", true, false) as Label)
 @onready var _profile_name_label: Label = get_node_or_null("profile_name") if has_node("profile_name") else (find_child("profile_name", true, false) as Label)
 @onready var _progress_bar: ProgressBar = get_node_or_null("card/Panel/ProgressBar") as ProgressBar
+
+var _other_ranks: Label
 
 const RANKS_DIR := "res://assets/icons/ranks/"
 
@@ -510,8 +510,6 @@ func _ready() -> void:
 	if _button and _button is Button:
 		if not _button.pressed.is_connected(_on_profile_button_pressed):
 			_button.pressed.connect(_on_profile_button_pressed)
-		if not _button.button_down.is_connected(_on_profile_button_down):
-			_button.button_down.connect(_on_profile_button_down)
 		_button.set_meta("sfx", &"confirm")
 		_button.set_meta("sfx_no_hover", true)
 		_button.mouse_entered.connect(_on_card_mouse_entered)
@@ -751,8 +749,7 @@ func _on_profile_button_pressed() -> void:
 			active_context_card.hide_context_menu()
 		return
 	_is_transitioning = true
-	var starting := _pending_toggle_state if _has_pending_toggle else not client_is_running
-	_has_pending_toggle = false
+	var starting := not client_is_running
 
 	if starting:
 		glow_color = Color(1.0, 0.04, 0.14, 0.85)
@@ -770,31 +767,9 @@ func _on_profile_button_pressed() -> void:
 	client_toggled.emit(self, starting)
 
 
-func _on_profile_button_down() -> void:
-	# Update the icon on mouse-down, before the pressed signal and before any
-	# client/profile operation starts, so the click has immediate feedback.
-	if is_preview or not _is_interactable or _is_transitioning:
-		return
-	var starting := not client_is_running
-	var grid := get_parent()
-	if grid and grid.has_method("_disable_other_buttons"):
-		# Start the other-card juice on mouse-down, not after process validation.
-		grid._disable_other_buttons(self)
-	_pending_toggle_state = starting
-	_has_pending_toggle = true
-	# Keep the visual state stable while ConfigManager/process startup emits updates.
-	client_is_running = starting
-	if starting:
-		glow_color = Color(1.0, 0.04, 0.14, 0.85)
-		_set_frame_border_color(COLOR_ACTIVE_RED)
-	if _state_icon:
-		_state_icon.texture = _stop_icon_tex() if starting else _play_icon_tex()
-		_state_icon.modulate = COLOR_ACTIVE_RED if starting else _idle_icon_color()
-
-
 func _on_delete_button_pressed() -> void:
 	hide_context_menu()
-	if client_is_running or _is_transitioning:
+	if not _is_interactable or client_is_running or _is_transitioning:
 		printerr("Cannot delete profile while its client is running.")
 		return
 	delete_requested.emit(self)
@@ -802,7 +777,7 @@ func _on_delete_button_pressed() -> void:
 
 func _on_edit_button_pressed() -> void:
 	hide_context_menu()
-	if client_is_running or _is_transitioning:
+	if not _is_interactable or client_is_running or _is_transitioning:
 		printerr("Cannot edit profile while its client is running.")
 		return
 	edit_requested.emit(self)
@@ -869,7 +844,7 @@ func _on_card_gui_input(event: InputEvent) -> void:
 				if profile_data.is_empty():
 					return
 				var parent_grid = get_parent()
-				if parent_grid and parent_grid.has_method("_is_busy") and parent_grid._is_busy():
+				if parent_grid and parent_grid.has_method("is_busy") and parent_grid.is_busy():
 					return
 
 				_is_mouse_down = true
@@ -1080,6 +1055,7 @@ func _show_hover_info() -> void:
 			else:
 				_rank_tier_label.text = tier_display
 
+			_rank_tier_label.text = "LoL · " + _rank_tier_label.text
 			var tier_color: Color = TIER_COLORS.get(tier, Color("888c98"))
 			_rank_tier_label.add_theme_color_override("font_color", tier_color)
 
@@ -1103,6 +1079,21 @@ func _show_hover_info() -> void:
 		vbox.custom_minimum_size.x = CONTENT_W
 		vbox.size.x = CONTENT_W
 
+	if vbox:
+		if not is_instance_valid(_other_ranks):
+			_other_ranks = Label.new()
+			_other_ranks.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_other_ranks.add_theme_font_size_override("font_size", 13)
+			vbox.add_child(_other_ranks)
+			var rank_row := vbox.get_node("rank_row")
+			vbox.move_child(_other_ranks, rank_row.get_index() + 1)
+		_other_ranks.size.x = CONTENT_W
+		var tft_rank := str(profile_data.get("tft_rank", "Not fetched"))
+		var valorant_rank := str(profile_data.get("valorant_rank", "")).left(24)
+		_other_ranks.text = "TFT · %s\nVALORANT · %s" % [
+			tft_rank, "Set in Edit account" if valorant_rank.is_empty() else valorant_rank + " (manual)"
+		]
+
 	# 4.
 	var has_desc := not description.is_empty()
 	if _separator:
@@ -1117,21 +1108,26 @@ func _show_hover_info() -> void:
 	if _hover_tween and _hover_tween.is_valid():
 		_hover_tween.kill()
 
-	var final_h: float = _hover_info.get_combined_minimum_size().y
-	final_h = clampf(final_h, 54.0, 360.0)
-
-	var card_w: float = size.x if size.x > 0.0 else 181.0
-	var pos_x: float = (card_w - HOVER_W) * 0.5
-	# Always place hover card cleanly below the profile card
-	var pos_y: float = size.y + 10.0
-
-	_hover_info.custom_minimum_size = Vector2(HOVER_W, final_h)
-	_hover_info.size = Vector2(HOVER_W, final_h)
-	_hover_info.position = Vector2(pos_x, pos_y)
+	_hover_info.custom_minimum_size = Vector2(HOVER_W, 0.0)
 	_hover_info.scale = Vector2.ONE
-
 	_hover_info.modulate.a = 0.0
 	_hover_info.visible = true
+	_hover_info.reset_size()
+
+	var popup_size: Vector2 = _hover_info.size
+	var pos := Vector2((size.x - popup_size.x) * 0.5, size.y + 10.0)
+	var scroll := get_parent().get_parent() as ScrollContainer if get_parent() else null
+	if scroll:
+		# Convert the clipping rectangle to card-local coordinates (cards may be scaled).
+		var to_local := get_global_transform().affine_inverse() * scroll.get_global_transform()
+		var bounds := Rect2(to_local * Vector2.ZERO, to_local.basis_xform(scroll.size))
+		if scroll.get_v_scroll_bar().visible:
+			bounds.size.x -= to_local.basis_xform(Vector2(scroll.get_v_scroll_bar().size.x, 0)).x
+		if pos.y + popup_size.y > bounds.end.y:
+			pos.y = -popup_size.y - 10.0
+		pos.x = clampf(pos.x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - popup_size.x))
+		pos.y = clampf(pos.y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - popup_size.y))
+	_hover_info.position = pos
 
 	_hover_tween = create_tween()
 	_hover_tween.tween_property(_hover_info, "modulate:a", 1.0, 0.09).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)

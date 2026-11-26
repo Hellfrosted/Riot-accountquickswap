@@ -81,7 +81,12 @@ names, names with non-ASCII characters, and names with punctuation. Check that
 new directories use the native allocator, existing valid directory names remain
 unchanged, and add fails rather than adopting a pre-existing destination. Also
 check rename and legacy normalization. These checks exercise integration; they
-are not unit tests or mathematical proofs. No unit tests were found to remove.
+are not unit tests or mathematical proofs.
+
+The dependency-free headless tests in `tests/run_tests.gd` cover pure GDScript
+path helpers outside the proof boundary. Run them from the repository root with
+`godot --headless --path . --script res://tests/run_tests.gd`, or use
+`./scripts/check.ps1` for the full local fence.
 
 ## Exact proof boundary
 
@@ -117,9 +122,9 @@ solver, Rust, and the compiler/toolchain behaving as intended.
 
 `.github/workflows/verify.yml` runs on Windows: pinned toolchain installation,
 proof with `--no-cheating`, locked debug and release workspace builds, then locked
-Clippy with warnings denied. It does not run Godot import or claim runtime
-integration coverage. Godot import remains a local integration smoke check so CI
-does not introduce an unpinned engine download.
+Clippy with warnings denied. It does not run Godot tests or import, and claims no
+runtime integration coverage. Both remain local checks so CI does not introduce
+an unpinned engine download.
 
 To run the same lint check locally:
 

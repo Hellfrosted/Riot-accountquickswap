@@ -4,7 +4,13 @@ extends Control
 # Settings view controller.
 
 const CARD_WIDTH := 480.0
-const CARD_HEIGHT := 96.0
+const CARD_HEIGHT := 86.0
+const CATEGORIES := {
+	"All settings": [],
+	"Appearance": ["cleanlogs", "resolution", "TextScale", "AppAudio", "lang"],
+	"Client": ["syncsettings", "SyncRiotClientSettings", "UsePbe", "AppearOffline", "vanguard"],
+	"App & data": ["CloseToTray", "CheckForUpdates", "backup_profiles", "deleteall"],
+}
 const FONT_DISPLAY: FontFile = preload("res://assets/fonts/BeaufortforLoL-Bold.otf")
 const FONT_BODY: FontFile = preload("res://assets/fonts/Spiegel-Regular.otf")
 const TEXT_SCALES: Array[float] = [1.0, 1.15, 1.25, 1.5, 1.75, 2.0]
@@ -12,6 +18,7 @@ const TEXT_SCALES: Array[float] = [1.0, 1.15, 1.25, 1.5, 1.75, 2.0]
 @onready var _title_label: Label = $Label if has_node("Label") else null
 @onready var _container: Container = $GridContainer if has_node("GridContainer") else ($VBoxContainer if has_node("VBoxContainer") else null)
 
+var _category_picker: OptionButton
 var _cascade_tweens: Array[Tween] = []
 
 
@@ -25,6 +32,7 @@ func _ready() -> void:
 	_ensure_text_scale_card()
 	_reorder_cards()
 	_layout_cards()
+	_add_category_picker()
 	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
 	if scroll:
 		scroll.resized.connect(_update_grid_columns)
@@ -54,7 +62,28 @@ func _ready() -> void:
 func _update_header_clearance() -> void:
 	var scroll := get_node_or_null("SettingsScroll") as ScrollContainer
 	if _title_label and scroll:
-		scroll.offset_top = maxf(136.0, _title_label.position.y + _title_label.get_combined_minimum_size().y + 24.0)
+		var header_bottom := 45.0 + _title_label.get_combined_minimum_size().y
+		_category_picker.position.y = header_bottom + 12.0
+		scroll.offset_top = _category_picker.position.y + _category_picker.size.y + 12.0
+
+
+func _add_category_picker() -> void:
+	_category_picker = OptionButton.new()
+	_category_picker.position.x = 133.0
+	_category_picker.custom_minimum_size = Vector2(180, 34)
+	_category_picker.tooltip_text = "Filter settings by category"
+	for title in CATEGORIES:
+		_category_picker.add_item(title)
+	_category_picker.item_selected.connect(_select_category)
+	add_child(_category_picker)
+
+
+func _select_category(index: int) -> void:
+	var show_cards: Array = CATEGORIES.values()[index]
+	for card in _container.get_children():
+		card.visible = show_cards.is_empty() or String(card.name) in show_cards
+	var scroll := get_node("SettingsScroll") as ScrollContainer
+	scroll.scroll_vertical = 0
 
 
 # The grid now holds more cards than fit at once. Wrap it in a scroll container

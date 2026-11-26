@@ -388,7 +388,7 @@ func _is_profile_running_or_busy() -> bool:
 	if grid:
 		if grid.has_method("get_running_profile_name") and not str(grid.get_running_profile_name()).is_empty():
 			return true
-		if grid.has_method("_is_busy") and grid._is_busy():
+		if grid.has_method("is_busy") and grid.is_busy():
 			return true
 	return false
 

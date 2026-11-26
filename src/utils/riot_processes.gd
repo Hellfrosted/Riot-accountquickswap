@@ -11,6 +11,8 @@ const PROCESS_NAMES: Array[String] = [
 	"LeagueClientUx.exe",
 	"LeagueClientUxRender.exe",
 	"LeagueofLegends.exe",
+	"VALORANT.exe",
+	"VALORANT-Win64-Shipping.exe",
 ]
 
 const KILL_TIMEOUT_MS := 6000
@@ -18,7 +20,7 @@ const POLL_INTERVAL_MS := 250
 
 # Minimum age of the cached snapshot before it is considered stale.
 const SNAPSHOT_REFRESH_MS := 2000
-# Interval between re-kill attempts inside wait_until_all_dead().
+# Interval between re-kill attempts inside stop_all_and_wait().
 const WAIT_RESCAN_MS := 2000
 
 static var _pids_by_name: Dictionary = {} # String (lowercase name) -> Array[int]
@@ -61,21 +63,14 @@ static func shutdown() -> void:
 	_mutex.unlock()
 
 
-# Sends a single non-blocking taskkill for every known process.
-static func kill_all() -> void:
-	kill_names(PROCESS_NAMES)
-
-
-# Sends a single non-blocking taskkill for the given process names.
-static func kill_names(names: Array[String]) -> void:
-	if names.is_empty():
-		return
+# Worker only: wait for taskkill itself so it cannot outlive the switch.
+static func _kill_all() -> void:
 	var arguments: Array[String] = ["/F", "/T"]
-	for process_name in names:
+	for process_name in PROCESS_NAMES:
 		arguments.append("/IM")
 		arguments.append(process_name)
-	var pid := OS.create_process("taskkill", arguments)
-	if pid < 0:
+	var output: Array = []
+	if OS.execute("taskkill", arguments, output, true) < 0:
 		printerr("RiotProcesses: Failed to start taskkill.")
 
 
@@ -93,7 +88,7 @@ static func is_running(process_name: String) -> bool:
 # Returns true while any known process is still running.
 static func are_any_running() -> bool:
 	_mutex.lock()
-	var pids := _collect_known_pids_locked()
+	var pids := _collect_known_pids(_pids_by_name)
 	var stale := Time.get_ticks_msec() - _snapshot_msec >= SNAPSHOT_REFRESH_MS
 	_mutex.unlock()
 	if stale:
@@ -101,19 +96,23 @@ static func are_any_running() -> bool:
 	return not pids.is_empty()
 
 
-# Polls until every known process is gone or the timeout elapses.
-static func wait_until_all_dead(timeout_ms := KILL_TIMEOUT_MS) -> bool:
-	var elapsed := 0
-	var last_rekill := 0
-	while elapsed < timeout_ms:
-		refresh_now()
-		if not are_any_running():
+# Worker only: require two clean snapshots a poll interval apart before touching live files.
+static func stop_all_and_wait(timeout_ms := KILL_TIMEOUT_MS) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
+	_kill_all()
+	var last_kill := Time.get_ticks_msec()
+	var was_clear := false
+	while Time.get_ticks_msec() < deadline:
+		var captured := _capture_snapshot()
+		_publish_snapshot(captured)
+		var is_clear := not captured.is_empty() and _collect_known_pids(captured).is_empty()
+		if is_clear and was_clear:
 			return true
+		was_clear = is_clear
+		if not is_clear and Time.get_ticks_msec() - last_kill >= WAIT_RESCAN_MS:
+			_kill_all()
+			last_kill = Time.get_ticks_msec()
 		OS.delay_msec(POLL_INTERVAL_MS)
-		elapsed += POLL_INTERVAL_MS
-		if elapsed - last_rekill >= WAIT_RESCAN_MS:
-			kill_all()
-			last_rekill = elapsed
 	printerr("RiotProcesses: Timed out waiting for processes to exit.")
 	return false
 
@@ -195,6 +194,8 @@ static func _capture_snapshot() -> Dictionary:
 
 # Atomically swaps the captured map into the cache.
 static func _publish_snapshot(captured: Dictionary) -> void:
+	if captured.is_empty():
+		return
 	_mutex.lock()
 	_pids_by_name = captured
 	_snapshot_msec = Time.get_ticks_msec()
@@ -256,12 +257,12 @@ static func _collect_posix_snapshot(target: Dictionary) -> void:
 
 
 # Filter to PROCESS_NAMES only.
-static func _collect_known_pids_locked() -> Array:
+static func _collect_known_pids(snapshot: Dictionary) -> Array:
 	var pids: Array = []
 	for name in PROCESS_NAMES:
 		var name_lower := name.to_lower()
-		if _pids_by_name.has(name_lower):
-			pids.append_array(_pids_by_name[name_lower])
+		if snapshot.has(name_lower):
+			pids.append_array(snapshot[name_lower])
 	return pids
 
 

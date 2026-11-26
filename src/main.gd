@@ -4,7 +4,10 @@ extends Control
 
 @onready var left_menu_handler: Control = $leftmenu_side if has_node("leftmenu_side") else find_child("leftmenu_side", true, false)
 @onready var home_view: Control = $home if has_node("home") else find_child("home", true, false)
-@onready var profile_grid: GridContainer = $home/GridContainer if has_node("home/GridContainer") else find_child("GridContainer", true, false)
+var _quit_after_session := false
+var _save_to_tray_after_session := false
+
+@onready var profile_grid: GridContainer = $home/AccountScroll/GridContainer
 @onready var settings_menu: Control = $settings_menu if has_node("settings_menu") else find_child("settings_menu", true, false)
 @onready var add_menu: Control = $add_menu if has_node("add_menu") else find_child("add_menu", true, false)
 @onready var edit_profile_modal: Control = $edit_profile_modal if has_node("edit_profile_modal") else find_child("edit_profile_modal", true, false)
@@ -89,6 +92,8 @@ func _ready() -> void:
 	_configure_resizable_window(initial_config)
 
 	if profile_grid:
+		profile_grid.activity_changed.connect(_on_session_activity)
+		profile_grid.operation_changed.connect(_on_session_operation_changed)
 		profile_grid.set_dependencies(ProfileManager, riot_client_location)
 		profile_grid.edit_profile_requested.connect(_on_edit_profile_requested)
 
@@ -224,8 +229,8 @@ func _layout_home_header() -> void:
 	var header_bottom := maxf(title_bottom, version_label.position.y + version_label.size.y)
 	var divider := home_view.get_node("title_divider") as TextureRect
 	divider.position.y = header_bottom + 8.0
-	var grid := home_view.get_node("GridContainer") as Control
-	grid.offset_top = maxf(35.0, header_bottom + 32.0)
+	var scroll := home_view.get_node("AccountScroll") as ScrollContainer
+	scroll.offset_top = maxf(35.0, header_bottom + 32.0)
 
 
 
@@ -1138,8 +1143,27 @@ func _set_boot_visible(show_boot: bool) -> void:
 
 
 
+func _on_session_activity(message: String) -> void:
+	$home/Activity/Status.text = ">  " + message
+
+
+func _on_session_operation_changed(busy: bool) -> void:
+	$home/Activity/Progress.visible = busy
+	if left_menu_handler:
+		left_menu_handler.set_session_controls_locked(busy)
+	if not busy:
+		if _quit_after_session:
+			save_session_and_quit.call_deferred()
+		elif _save_to_tray_after_session:
+			_save_to_tray_after_session = false
+			profile_grid.save_running_session()
+
+
 # Saves the running session and terminates the application cleanly.
 func save_session_and_quit() -> void:
+	if profile_grid and profile_grid.is_busy():
+		_quit_after_session = true
+		return
 	_save_window_geometry()
 	if profile_grid and is_instance_valid(profile_grid):
 		profile_grid.save_running_session()
@@ -1164,7 +1188,10 @@ func close_to_tray_or_quit() -> void:
 func _hide_to_tray() -> void:
 	get_window().mode = Window.MODE_MINIMIZED
 	if profile_grid and is_instance_valid(profile_grid):
-		profile_grid.save_running_session()
+		if profile_grid.is_busy():
+			_save_to_tray_after_session = true
+		else:
+			profile_grid.save_running_session()
 
 
 func _on_tray_show_window_requested() -> void:

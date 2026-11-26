@@ -331,7 +331,8 @@ func update_profile(
 	rename_directory: bool = true,
 	has_custom_name: Variant = null,
 	description: String = "",
-	use_pbe: Variant = null
+	use_pbe: Variant = null,
+	valorant_rank: Variant = null
 ) -> bool:
 	var trimmed_new_name := new_name.strip_edges()
 	if trimmed_new_name.is_empty():
@@ -356,7 +357,8 @@ func update_profile(
 	var old_bg_path: String = profile.get("custom_background_image", "")
 	var old_has_custom: Variant = profile.get("has_custom_name", true)
 	var old_description: String = profile.get("description", "")
-	var old_use_pbe: bool = bool(profile.get("use_pbe", false))
+	var old_use_pbe: Variant = profile.get("use_pbe")
+	var old_valorant_rank: Variant = profile.get("valorant_rank")
 	var dir_renamed := false
 
 	# 1.
@@ -383,6 +385,8 @@ func update_profile(
 	profile["description"] = description.strip_edges()
 	if use_pbe != null:
 		profile["use_pbe"] = bool(use_pbe)
+	if valorant_rank != null:
+		profile["valorant_rank"] = str(valorant_rank).strip_edges().left(24)
 
 	# 3.
 	if not _save_profiles_file():
@@ -391,7 +395,14 @@ func update_profile(
 		profile["custom_background_image"] = old_bg_path
 		profile["has_custom_name"] = old_has_custom
 		profile["description"] = old_description
-		profile["use_pbe"] = old_use_pbe
+		if old_use_pbe == null:
+			profile.erase("use_pbe")
+		else:
+			profile["use_pbe"] = old_use_pbe
+		if old_valorant_rank == null:
+			profile.erase("valorant_rank")
+		else:
+			profile["valorant_rank"] = old_valorant_rank
 		if dir_renamed:
 			_rename_profile_directory(target_dir_name, old_dir_name)
 		_profiles_lock.unlock()
@@ -434,6 +445,9 @@ func update_profile_stats(profile_name: String, stats: Dictionary, notify_listen
 		if new_lvl > 0 and new_lvl != int(profile.get("summoner_level", 0)):
 			profile["summoner_level"] = new_lvl
 			changed = true
+	if stats.has("tft_rank") and stats["tft_rank"] != profile.get("tft_rank"):
+		profile["tft_rank"] = stats["tft_rank"]
+		changed = true
 	if stats.has("rank_tier"):
 		var new_tier: String = str(stats["rank_tier"]).to_upper().strip_edges()
 		if not new_tier.is_empty() and new_tier != str(profile.get("rank_tier", "")).to_upper():
