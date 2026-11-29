@@ -178,10 +178,14 @@ impl Store {
     }
 
     pub fn local_background(&self, location: &str) -> io::Result<Option<PathBuf>> {
+        Self::local_background_at(&self.root, location)
+    }
+
+    pub fn local_background_at(root: &Path, location: &str) -> io::Result<Option<PathBuf>> {
         let Some(name) = location.strip_prefix(BACKGROUND_PREFIX) else {
             return Ok(None);
         };
-        let dir = contained_path(&self.root, "backgrounds", false)?;
+        let dir = contained_path(root, "backgrounds", false)?;
         contained_path(&dir, name, false).map(Some)
     }
 

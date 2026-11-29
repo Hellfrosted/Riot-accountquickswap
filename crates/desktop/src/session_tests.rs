@@ -69,6 +69,85 @@ impl Fixture {
 }
 
 #[test]
+fn native_snapshot_includes_our_process() -> io::Result<()> {
+    let executable = env::current_exe()?;
+    let name = executable
+        .file_name()
+        .ok_or_else(|| invalid("Missing executable name."))?
+        .to_string_lossy();
+    assert!(
+        process_snapshot()?.iter().any(|(image, pid)| {
+            *pid == std::process::id() && image.eq_ignore_ascii_case(&name)
+        })
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "launches and stops a disposable Windows process to time switching"]
+fn benchmark_switch() -> io::Result<()> {
+    fn legacy_snapshot() -> io::Result<Vec<(String, u32)>> {
+        let output = system_command("tasklist.exe")
+            .args(["/FO", "CSV", "/NH"])
+            .output()?;
+        let processes: Vec<_> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (image, rest) = line.trim().strip_prefix('"')?.split_once("\",\"")?;
+                let (pid, _) = rest.split_once('"')?;
+                Some((image.to_owned(), pid.parse::<u32>().ok()?))
+            })
+            .collect();
+        if !output.status.success() || processes.is_empty() {
+            return Err(invalid("Could not read the Windows process list."));
+        }
+        Ok(processes)
+    }
+    fn fixture_image() -> String {
+        format!("RS_perf_{}.exe", std::process::id())
+    }
+    for run in 0..20 {
+        for mode in [run % 2, 1 - run % 2] {
+            let mut fixture = Fixture::new()?;
+            fixture.client.stop = if mode == 0 {
+                || stop_processes(&[&fixture_image()], legacy_snapshot)
+            } else {
+                || stop_processes(&[&fixture_image()], process_snapshot)
+            };
+            let exe = fixture._temp.path().join(fixture_image());
+            fs::copy(system_command("ping.exe").get_program(), &exe)?;
+            let mut child = Command::new(&exe)
+                .args(["-t", "127.0.0.1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()?;
+            // Keep child startup outside the switch measurement.
+            thread::sleep(Duration::from_millis(100));
+            let start = Instant::now();
+            let result = fixture.switch(Some("Previous"));
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let stopped = child.try_wait();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(
+                stopped?.is_some(),
+                "fixture process should already be stopped"
+            );
+            let owner = result.unwrap_or_else(|error| panic!("run {run}, mode {mode}: {error}"));
+            assert_eq!(owner.as_deref(), Some("Next"));
+            assert_eq!(
+                fs::read(fixture.saved_previous.join(SESSION))?,
+                b"running session"
+            );
+            assert_eq!(fs::read(fixture.client.local.join(LIVE))?, b"next snapshot");
+            println!("switch,{run},{mode},{elapsed_ms:.3}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn trusted_switch_saves_previous_and_restores_next_before_launch() -> io::Result<()> {
     let mut fixture = Fixture::new()?;
     fixture.client.launch = |client, pbe, _| {

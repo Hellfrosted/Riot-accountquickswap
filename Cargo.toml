@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/desktop", "crates/storage", "crates/verified-core"]
+members = ["crates/desktop", "crates/processes", "crates/storage", "crates/verified-core"]
 default-members = ["crates/desktop"]
 resolver = "2"
 

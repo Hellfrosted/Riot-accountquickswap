@@ -26,9 +26,12 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 
 ## Profile backgrounds
 
-Choose a League of Legends preset or upload your own image in the account
-editor. Profiles using a removed preset show the default League background;
-uploaded images are unchanged. For more options, Riot publishes images on its
+Choose a League of Legends, VALORANT, or Teamfight Tactics preset, or upload
+your own image in the account editor. Profiles using a removed preset show
+the default League background.
+
+See the [preset artwork credits](crates/desktop/assets/backgrounds/profiles_bg/SOURCES.md).
+For more options, Riot publishes images on its
 [Wild Rift wallpapers](https://wildrift.leagueoflegends.com/en-sg/news/community/wild-rift-desktop-and-mobile-wallpapers/)
 and [VALORANT media](https://playvalorant.com/en-us/media/) pages.
 

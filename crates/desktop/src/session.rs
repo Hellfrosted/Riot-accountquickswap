@@ -2,6 +2,7 @@ use crate::{
     file_change::{FileChange, apply_changes, exists_as},
     store::{Profile, Store},
 };
+pub use riot_processes::process_snapshot;
 use riot_storage::contained_path;
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use serde_json::json;
@@ -291,16 +292,23 @@ pub fn save_running(store: &Store, owner: Option<&str>) -> io::Result<()> {
 }
 
 fn stop_riot() -> io::Result<()> {
+    stop_processes(PROCESSES, process_snapshot)
+}
+
+fn stop_processes(
+    images: &[&str],
+    snapshot: impl Fn() -> io::Result<Vec<(String, u32)>>,
+) -> io::Result<()> {
     let mut kill = system_command("taskkill.exe");
     kill.args(["/F", "/T"]);
-    for image in PROCESSES {
+    for image in images {
         kill.args(["/IM", image]);
     }
     let _ = kill.output()?;
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut clear = false;
     while Instant::now() < deadline {
-        let now_clear = riot_processes_stopped()?;
+        let now_clear = !contains_process(&snapshot()?, images);
         if clear && now_clear {
             return Ok(());
         }
@@ -312,31 +320,12 @@ fn stop_riot() -> io::Result<()> {
     ))
 }
 
-pub fn riot_processes_stopped() -> io::Result<bool> {
-    Ok(!process_snapshot()?.iter().any(|(image, _)| {
-        PROCESSES
+fn contains_process(snapshot: &[(String, u32)], images: &[&str]) -> bool {
+    snapshot.iter().any(|(image, _)| {
+        images
             .iter()
             .any(|process| image.eq_ignore_ascii_case(process))
-    }))
-}
-
-pub fn process_snapshot() -> io::Result<Vec<(String, u32)>> {
-    let output = system_command("tasklist.exe")
-        .args(["/FO", "CSV", "/NH"])
-        .output()?;
-    let listing = String::from_utf8_lossy(&output.stdout);
-    let processes: Vec<_> = listing
-        .lines()
-        .filter_map(|line| {
-            let (image, rest) = line.trim().strip_prefix('"')?.split_once("\",\"")?;
-            let (pid, _) = rest.split_once('"')?;
-            Some((image.to_owned(), pid.parse::<u32>().ok()?))
-        })
-        .collect();
-    if !output.status.success() || processes.is_empty() {
-        return Err(invalid("Could not read the Windows process list."));
-    }
-    Ok(processes)
+    })
 }
 
 pub fn system_command(program: &str) -> Command {

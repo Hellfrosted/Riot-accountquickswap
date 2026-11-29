@@ -8,11 +8,11 @@ use std::{
     io::{self, Read},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -24,7 +24,7 @@ const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 pub struct Watch {
     done: Sender<()>,
     stopping: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    settings_write: Arc<Mutex<()>>,
     results: Receiver<Map<String, Value>>,
     pub directory_name: String,
 }
@@ -42,16 +42,18 @@ impl Watch {
         let (send, results) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let stopped = stopping.clone();
-        let worker = thread::spawn(move || {
+        let settings_write = Arc::new(Mutex::new(()));
+        let write = settings_write.clone();
+        thread::spawn(move || {
             let Some(league) = preferences::league_directory(&riot, pbe) else {
                 return;
             };
-            run(&league, follower, &stopped, &stop, &send, waker);
+            run(&league, follower, &stopped, &write, &stop, &send, waker);
         });
         Some(Self {
             done,
             stopping,
-            worker: Some(worker),
+            settings_write,
             results,
             directory_name,
         })
@@ -66,9 +68,9 @@ impl Drop for Watch {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Relaxed);
         let _ = self.done.send(());
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        // Reads may finish on the old worker. Wait only for an in-flight settings
+        // write, and prevent further writes before the switch captures session files.
+        drop(self.settings_write.lock());
     }
 }
 
@@ -149,6 +151,7 @@ fn run(
     league: &Path,
     follower: bool,
     stopped: &AtomicBool,
+    settings_write: &Mutex<()>,
     stop: &Receiver<()>,
     results: &Sender<Map<String, Value>>,
     waker: Waker,
@@ -219,6 +222,9 @@ fn run(
                                 json!({}),
                             ),
                         ] {
+                            let Ok(_writing) = settings_write.lock() else {
+                                break;
+                            };
                             if stopped.load(Ordering::Relaxed)
                                 || lock.request(&client, method, route, Some(&body)).is_none()
                             {
@@ -410,4 +416,33 @@ pub fn update_available() -> io::Result<Option<String>> {
         values.try_into().ok()
     };
     Ok((tuple(version) > tuple(env!("CARGO_PKG_VERSION"))).then(|| version.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watcher_stop_waits_for_settings_write_but_not_for_results() {
+        let (done, stop) = mpsc::channel();
+        let (results_sender, results) = mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let settings_write = Arc::new(Mutex::new(()));
+        let watch = Watch {
+            done,
+            stopping: stopping.clone(),
+            settings_write: settings_write.clone(),
+            results,
+            directory_name: String::new(),
+        };
+        let writing = settings_write.lock().unwrap();
+        let worker = thread::spawn(move || drop(watch));
+        stop.recv().unwrap();
+        assert!(stopping.load(Ordering::Relaxed));
+        assert!(!worker.is_finished());
+        drop(writing);
+        worker.join().unwrap();
+        // The result producer can still be alive after the watch is gone.
+        assert!(results_sender.send(Map::new()).is_err());
+    }
 }

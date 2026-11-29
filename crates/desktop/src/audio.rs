@@ -60,11 +60,37 @@ impl Audio {
         }
         let Some(output) = &self.output else { return };
         let (bytes, db) = cue.clip();
-        if let Ok(source) = Decoder::new(Cursor::new(bytes)) {
+        if let Ok(source) = Decoder::new_vorbis(Cursor::new(bytes)) {
             let player = Player::connect_new(output.mixer());
             player.set_volume(10.0_f32.powf(db / 20.0));
             player.append(source);
             player.detach();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_cues_decode_as_vorbis() {
+        for cue in [
+            Cue::Click,
+            Cue::Hover,
+            Cue::PlayHover,
+            Cue::Navigation,
+            Cue::Toggle,
+            Cue::Cancel,
+            Cue::Confirm,
+            Cue::Error,
+        ] {
+            let (clip, _) = cue.clip();
+            assert!(
+                Decoder::new_vorbis(Cursor::new(clip))
+                    .unwrap()
+                    .any(|sample| sample != 0.0)
+            );
         }
     }
 }

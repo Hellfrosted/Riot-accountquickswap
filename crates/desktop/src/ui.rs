@@ -236,7 +236,9 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             let image = if t.league && profile.custom_background_image.is_empty() {
                 s.assets.as_ref().map(|a| &a.league_art)
             } else {
-                s.wallpapers.get(&profile.custom_background_image)
+                s.wallpapers
+                    .get(&profile.custom_background_image)
+                    .or_else(|| s.assets.as_ref().map(|assets| &assets.default_background))
             };
             let footer_height = 52.0 + (t.scale - 1.0) * 24.0;
             let art_height = 106.0 + (t.scale - 1.0) * 12.0;

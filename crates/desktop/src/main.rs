@@ -64,6 +64,7 @@ enum SessionEvent {
 enum Outcome {
     Session(Option<String>),
     Message(String),
+    BackupRestored(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -131,6 +132,7 @@ struct Desktop {
     delete_confirmation: Option<Deletion>,
     assets: Option<Assets>,
     wallpapers: HashMap<String, Image>,
+    wallpaper_results: Option<mpsc::Receiver<(String, Image)>>,
     thumbnails: Vec<Image>,
     audio: Audio,
     status: String,
@@ -195,6 +197,7 @@ impl Desktop {
             delete_confirmation: None,
             assets: None,
             wallpapers: HashMap::new(),
+            wallpaper_results: None,
             thumbnails: Vec::new(),
             audio: Audio::default(),
             status,
@@ -242,21 +245,61 @@ impl Desktop {
     fn setup(&mut self, waker: Waker) {
         self.assets = Some(Assets::new(waker.clone()));
         self.waker = Some(waker);
-        self.refresh_wallpapers();
+        self.load_wallpapers(true);
     }
 
     fn refresh_wallpapers(&mut self) {
+        self.load_wallpapers(false);
+    }
+
+    fn load_wallpapers(&mut self, startup: bool) {
         let Some(assets) = &self.assets else { return };
         let Some(store) = &self.store else { return };
+        // Drop queued startup results before an edit can replace the same files.
+        self.wallpaper_results = None;
         let mut old = std::mem::take(&mut self.wallpapers);
+        let mut pending = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for profile in store.profiles() {
             let path = &profile.custom_background_image;
-            if !self.wallpapers.contains_key(path) {
-                let image = old
-                    .remove(path)
-                    .unwrap_or_else(|| assets.profile_background(Some(store), path));
+            if !seen.insert(path) {
+                continue;
+            }
+            let image = old.remove(path).or_else(|| assets.preset_background(path));
+            if let Some(image) = image {
+                self.wallpapers.insert(path.clone(), image);
+            } else if path.is_empty() {
+                self.wallpapers
+                    .insert(path.clone(), assets.default_background.clone());
+            } else if startup && !assets.headless {
+                pending.push(path.clone());
+            } else {
+                let image = Assets::local_background(&assets.cache, store.root(), path)
+                    .unwrap_or_else(|| assets.default_background.clone());
+                if assets.headless {
+                    let _ = image.wait();
+                }
                 self.wallpapers.insert(path.clone(), image);
             }
+        }
+        if !pending.is_empty()
+            && let Some(waker) = self.waker.clone()
+        {
+            let (send, receive) = mpsc::channel();
+            self.wallpaper_results = Some(receive);
+            let root = store.root().to_owned();
+            let cache = assets.cache.clone();
+            let fallback = assets.default_background.clone();
+            thread::spawn(move || {
+                for path in pending {
+                    let image = Assets::local_background(&cache, &root, &path)
+                        .unwrap_or_else(|| fallback.clone());
+                    if send.send((path, image)).is_err() {
+                        return;
+                    }
+                    waker();
+                }
+            });
         }
     }
 
@@ -477,6 +520,12 @@ impl Desktop {
 
     fn poll(&mut self, seconds: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_operation();
+        if let Some(results) = &self.wallpaper_results {
+            for (path, image) in results.try_iter() {
+                self.wallpapers.insert(path, image);
+                changed = true;
+            }
+        }
         if let (Some(watch), Some(store)) = (&self.watch, &mut self.store)
             && let Some(stats) = watch.latest()
         {
@@ -613,8 +662,7 @@ impl Desktop {
             }
             BackupAction::Restore => {
                 progress("Verifying and restoring account files…");
-                backup::import(store, &path, &password)
-                    .map(|count| Outcome::Message(format!("Backup restored · {count} accounts")))
+                backup::import(store, &path, &password).map(Outcome::BackupRestored)
             }
         });
     }
@@ -688,9 +736,14 @@ impl Desktop {
                         }
                         Ok(Outcome::Message(message)) => {
                             self.store = Some(*store);
+                            self.status = message;
+                            self.play(Cue::Confirm);
+                        }
+                        Ok(Outcome::BackupRestored(count)) => {
+                            self.store = Some(*store);
                             self.wallpapers.clear();
                             self.refresh_wallpapers();
-                            self.status = message;
+                            self.status = format!("Backup restored · {count} accounts");
                             self.play(Cue::Confirm);
                         }
                         Err(error) => {

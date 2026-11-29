@@ -1,5 +1,5 @@
 use rune::{Image, ImageCache, Waker};
-use std::fs;
+use std::{fs, path::Path, sync::Arc};
 
 use crate::store::Store;
 
@@ -43,13 +43,77 @@ macro_rules! presets {
 }
 
 pub const PRESETS: &[(&str, &[u8])] = presets![
-    "9.webp", "11.webp", "12.webp", "13.webp", "14.webp", "15.webp", "16.webp", "17.webp",
-    "18.webp", "19.webp", "20.webp",
+    "9.webp",
+    "11.webp",
+    "12.webp",
+    "13.webp",
+    "14.webp",
+    "15.webp",
+    "16.webp",
+    "17.webp",
+    "18.webp",
+    "19.webp",
+    "20.webp",
+    // League of Legends
+    "league-aatrox.webp",
+    "league-ahri.webp",
+    "league-bard.webp",
+    "league-ekko.webp",
+    "league-jhin.webp",
+    "league-kayn.webp",
+    "league-kindred.webp",
+    "league-riven.webp",
+    "league-senna.webp",
+    "league-thresh.webp",
+    // VALORANT
+    "valorant-jett.webp",
+    "valorant-deadlock.webp",
+    "valorant-episode-8-act-i.webp",
+    "valorant-gekko.webp",
+    "valorant-harbor.webp",
+    "valorant-iso.webp",
+    "valorant-sage.webp",
+    "valorant-skye.webp",
+    "valorant-sova.webp",
+    "valorant-viper.webp",
+    // Teamfight Tactics
+    "tft-chibi-forecast-janna.webp",
+    "tft-enchanted-wilds.webp",
+    "tft-chibi-majestic-empress-morgana.webp",
+    "tft-into-the-arcane.webp",
+    "tft-ko-coliseum.webp",
+    "tft-lore-and-legends.webp",
+    "tft-magic-n-mayhem.webp",
+    "tft-pengus-party.webp",
+    "tft-remix-rumble.webp",
+    "tft-space-gods.webp",
+    // League of Legends
+    "league-ashe.webp",
+    "league-aurelion-sol.webp",
+    "league-fiddlesticks.webp",
+    "league-gwen.webp",
+    "league-irelia.webp",
+    "league-pantheon.webp",
+    "league-yasuo.webp",
+    // VALORANT Agent Mastery
+    "valorant-chamber.webp",
+    "valorant-cypher.webp",
+    "valorant-killjoy.webp",
+    "valorant-neon.webp",
+    "valorant-phoenix.webp",
+    "valorant-reyna.webp",
+    // Teamfight Tactics
+    "tft-dragonlands.webp",
+    "tft-gizmos-and-gadgets.webp",
+    "tft-monsters-attack.webp",
+    "tft-prismatic-tour.webp",
+    "tft-reckoning.webp",
+    "tft-runeterra-reforged.webp",
 ];
 
 pub struct Assets {
-    cache: ImageCache,
-    headless: bool,
+    pub cache: Arc<ImageCache>,
+    pub headless: bool,
     pub default_background: Image,
     pub pattern: Image,
     pub league_art: Image,
@@ -60,7 +124,7 @@ pub struct Assets {
 
 impl Assets {
     pub fn new(waker: Waker) -> Self {
-        let cache = ImageCache::new(waker);
+        let cache = Arc::new(ImageCache::new(waker));
         // Rune runs headless frames on a virtual clock, while image workers use wall time.
         let headless = cfg!(debug_assertions)
             && std::env::args_os().any(|arg| {
@@ -92,20 +156,17 @@ impl Assets {
         assets
     }
 
-    pub fn profile_background(&self, store: Option<&Store>, location: &str) -> Image {
-        if let Some((_, bytes)) = PRESETS.iter().find(|(name, _)| *name == location) {
-            let image = self.cache.load_scaled(*bytes, 420.0, 2.0);
-            self.wait_for_fixture(&image);
-            return image;
-        }
-        if let Some(path) = store.and_then(|store| store.local_background(location).ok().flatten())
-            && let Ok(bytes) = fs::read(path)
-        {
-            let image = self.cache.load_scaled(bytes, 420.0, 2.0);
-            self.wait_for_fixture(&image);
-            return image;
-        }
-        self.default_background.clone()
+    pub fn preset_background(&self, location: &str) -> Option<Image> {
+        let (_, bytes) = PRESETS.iter().find(|(name, _)| *name == location)?;
+        let image = self.cache.load_scaled(*bytes, 420.0, 2.0);
+        self.wait_for_fixture(&image);
+        Some(image)
+    }
+
+    pub fn local_background(cache: &ImageCache, root: &Path, location: &str) -> Option<Image> {
+        let path = Store::local_background_at(root, location).ok()??;
+        let bytes = fs::read(path).ok()?;
+        Some(cache.load_scaled(bytes, 420.0, 2.0))
     }
 
     pub fn thumbnails(&self) -> Vec<Image> {

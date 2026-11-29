@@ -56,6 +56,7 @@ manual test with Riot or League.
 
 - `crates/verified-core/` contains executable Verus policies and their contracts.
 - `crates/storage/` joins validated Windows paths and allocates profile directories.
+- `crates/processes/` enumerates Windows processes for shutdown checks and client discovery.
 - `crates/desktop/` contains the Rune UI and the Windows and Riot adapters.
 
 Rune's debug `--snap`, `--tree` and `--script` flags use isolated sample
