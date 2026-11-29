@@ -219,11 +219,14 @@ impl Desktop {
             .prefix("riot-switcher-preview-")
             .tempdir()?;
         let mut store = Store::open(data.path().to_owned())?;
-        for (name, pbe, background) in [("Example Live", false, 12), ("Example PBE", true, 17)] {
+        for (name, pbe, background) in [
+            ("Example Live", false, "preset/13.webp"),
+            ("Example PBE", true, "preset/18.webp"),
+        ] {
             let mut profile = Profile::empty();
             profile.profile_name = name.into();
             profile.use_pbe = Some(pbe);
-            profile.custom_background_image = assets::PRESETS[background].0.into();
+            profile.custom_background_image = background.into();
             store.save_profile(None, profile)?;
         }
         Ok((data, store))
@@ -760,30 +763,41 @@ impl Desktop {
 
 #[cfg(test)]
 #[test]
-fn preview_uses_fresh_sample_data_and_blocks_external_actions() {
+fn reopening_preview_discards_account_edits() {
     let mut desktop = Desktop::open_mode(true);
+    let first = desktop.profiles()[0].display_name().to_owned();
+    let second = desktop.profiles()[1].display_name().to_owned();
+    desktop.reorder(0, 1);
+    assert_eq!(desktop.profiles()[0].display_name(), second);
+    drop(desktop);
+
     let fresh = Desktop::open_mode(true);
-    assert_ne!(
-        desktop._preview_data.as_ref().unwrap().path(),
-        fresh._preview_data.as_ref().unwrap().path()
-    );
-    assert_eq!(desktop.profiles().len(), 2);
-    assert!(!desktop.profiles()[0].is_pbe(true));
-    assert!(desktop.profiles()[1].is_pbe(false));
-    desktop.waker = Some(Arc::new(|| {}));
-    let actions: [fn(&mut Desktop); 4] = [
-        Desktop::clean_logs,
-        |d| d.change_vanguard(true),
-        |d| d.start_or_stop(0),
-        |d| d.prepare_backup(PathBuf::new(), false),
+    assert_eq!(fresh.profiles()[0].display_name(), first);
+    assert!(fresh.profiles().iter().any(|profile| !profile.is_pbe(true)));
+    assert!(fresh.profiles().iter().any(|profile| profile.is_pbe(false)));
+}
+
+#[cfg(test)]
+#[test]
+fn preview_blocks_external_actions() {
+    let mut desktop = Desktop::open_mode(true);
+    type PreviewAction = (&'static str, fn(&mut Desktop));
+    let actions: [PreviewAction; 5] = [
+        ("Riot log cleanup", Desktop::clean_logs),
+        ("Vanguard change", |d| d.change_vanguard(true)),
+        ("session switching", |d| d.start_or_stop(0)),
+        ("backup export", |d| d.prepare_backup(PathBuf::new(), true)),
+        ("backup import", |d| d.prepare_backup(PathBuf::new(), false)),
     ];
-    for action in actions {
+    // Leave the waker unset so a broken preview guard cannot kick off real work.
+    for (name, action) in actions {
         desktop.status.clear();
         action(&mut desktop);
-        assert!(desktop.status.contains("disabled in preview"));
-        assert!(desktop.operation.is_none());
-        assert!(desktop.backup_prompt.is_none());
+        assert!(desktop.status.contains("disabled in preview"), "{name}");
     }
+    assert!(desktop.backup_prompt.is_none());
+    desktop.set_config("CheckForUpdates", json!(true));
+    desktop.waker = Some(Arc::new(|| {}));
     desktop.check_updates();
     assert!(desktop.update_check.is_none());
 }

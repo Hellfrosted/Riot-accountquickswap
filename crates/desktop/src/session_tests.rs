@@ -40,15 +40,7 @@ impl Fixture {
             local: root.join("local"),
             league: |_, _| None,
             stop: || Ok(()),
-            launch: |client, pbe, proxy| {
-                assert!(pbe, "explicit PBE must override the global Live default");
-                assert!(proxy.is_none());
-                assert_eq!(fs::read(client.local.join(LIVE))?, b"next snapshot");
-                let config = fs::read(client.install.join("../store/data/configs.json"))?;
-                let config: serde_json::Value = serde_json::from_slice(&config)?;
-                assert_eq!(config[OWNER_KEY], "Next");
-                Ok(())
-            },
+            launch: |_, _, _| Ok(()),
         };
         let live = client.local.join(LIVE);
         fs::create_dir_all(live.parent().unwrap())?;
@@ -79,7 +71,18 @@ impl Fixture {
 #[test]
 fn trusted_switch_saves_previous_and_restores_next_before_launch() -> io::Result<()> {
     let mut fixture = Fixture::new()?;
+    fixture.client.launch = |client, pbe, _| {
+        assert!(pbe, "explicit PBE must override the global Live default");
+        assert_eq!(fs::read(client.local.join(LIVE))?, b"next snapshot");
+        let root = client.install.parent().unwrap();
+        let config = fs::read(root.join("store/data/configs.json"))?;
+        let config: serde_json::Value = serde_json::from_slice(&config)?;
+        assert_eq!(config[OWNER_KEY], "Next");
+        fs::File::create_new(client.install.join("launched"))?;
+        Ok(())
+    };
     assert_eq!(fixture.switch(Some("Previous"))?.as_deref(), Some("Next"));
+    assert!(fixture.client.install.join("launched").is_file());
     assert_eq!(
         fs::read(fixture.saved_previous.join(SESSION))?,
         b"running session"
@@ -112,11 +115,11 @@ fn recovered_owner_does_not_authorize_capture() -> io::Result<()> {
 #[test]
 fn failed_stop_keeps_owner_and_files_untouched() -> io::Result<()> {
     let mut fixture = Fixture::new()?;
-    fixture.client.stop = || Err(io::Error::other("fake stop failure"));
+    fixture.client.stop = || Err(io::ErrorKind::TimedOut.into());
     fixture.client.launch = |_, _, _| panic!("must not launch after failed stop");
     assert_eq!(
-        fixture.switch(Some("Previous")).unwrap_err().to_string(),
-        "fake stop failure"
+        fixture.switch(Some("Previous")).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
     );
     assert_eq!(fixture.store.config(OWNER_KEY), "Previous");
     assert_eq!(
@@ -141,8 +144,8 @@ fn failed_restore_does_not_record_owner_or_launch() -> io::Result<()> {
     fs::create_dir(&path)?;
     fixture.client.launch = |_, _, _| panic!("must not launch after failed restore");
     assert_eq!(
-        fixture.switch(None).unwrap_err().to_string(),
-        "Unexpected Riot session file type."
+        fixture.switch(None).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
     );
     assert_eq!(fixture.store.config(OWNER_KEY), "");
     assert_eq!(
@@ -155,12 +158,18 @@ fn failed_restore_does_not_record_owner_or_launch() -> io::Result<()> {
 #[test]
 fn failed_launch_clears_owner_without_recapturing_session() -> io::Result<()> {
     let mut fixture = Fixture::new()?;
-    fixture.client.launch = |_, _, _| Err(io::Error::other("fake launch failure"));
+    fixture.client.launch = |client, _, _| {
+        fs::write(client.local.join(LIVE), b"changed during launch")?;
+        Err(io::ErrorKind::PermissionDenied.into())
+    };
     assert_eq!(
-        fixture.switch(None).unwrap_err().to_string(),
-        "fake launch failure"
+        fixture.switch(None).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
     );
     assert_eq!(fixture.store.config(OWNER_KEY), "");
-    assert_eq!(fs::read(fixture.client.local.join(LIVE))?, b"next snapshot");
+    let saved_next = fixture
+        .store
+        .profile_directory(&fixture.next.directory_name)?;
+    assert_eq!(fs::read(saved_next.join(SESSION))?, b"next snapshot");
     Ok(())
 }

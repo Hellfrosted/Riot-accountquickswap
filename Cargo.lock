@@ -3300,6 +3300,7 @@ version = "0.5.1"
 dependencies = [
  "aes",
  "cbc",
+ "find-msvc-tools",
  "getrandom 0.4.3",
  "hmac",
  "httparse",

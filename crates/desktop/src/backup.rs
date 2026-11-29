@@ -315,7 +315,8 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let mut source = Store::open(temp.path().join("source"))?;
         let upload = source.import_background(b"sample image", "png")?;
-        for (name, background) in [("Upload", upload.as_str()), ("Preset", "preset/1.webp")] {
+        let preset = "preset/13.webp";
+        for (name, background) in [("Upload", upload.as_str()), ("Preset", preset)] {
             let mut profile = Profile::empty();
             profile.profile_name = name.into();
             profile.custom_background_image = background.into();
@@ -333,35 +334,44 @@ mod tests {
         let archive = temp.path().join("account.zip");
         let password = "test backup passphrase";
         assert_eq!(export(&source, &archive, password)?, 2);
+        check_format(&archive)?;
         let mut restored = Store::open(temp.path().join("restored"))?;
         assert_eq!(import(&mut restored, &archive, password)?, 2);
-        let profiles = restored.profiles();
+        let restored_profile = |name: &str| {
+            restored
+                .profiles()
+                .iter()
+                .find(|profile| profile.profile_name == name)
+                .unwrap_or_else(|| panic!("missing restored profile {name}"))
+        };
+        let uploaded = restored_profile("Upload");
         assert_eq!(
             fs::read(
                 restored
-                    .profile_directory(&profiles[0].directory_name)?
+                    .profile_directory(&uploaded.directory_name)?
                     .join(session)
             )?,
             data
         );
         let background = restored
-            .local_background(&profiles[0].custom_background_image)?
+            .local_background(&uploaded.custom_background_image)?
             .unwrap();
         assert_eq!(fs::read(background)?, b"sample image");
-        assert_eq!(profiles[1].custom_background_image, "preset/1.webp");
+        assert_eq!(restored_profile("Preset").custom_background_image, preset);
         Ok(())
     }
 
     #[test]
-    fn rejects_retired_backups_before_decryption() {
-        for version in [1, 2] {
-            let mut container = [0; 97];
-            container[..4].copy_from_slice(MAGIC);
-            container[4] = version;
+    fn rejects_unsupported_version_at_file_selection() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let archive = temp.path().join("account.zip");
+        for header in [b"RSBK\x01", b"RSBK\x02", b"RSBK\xff"] {
+            fs::write(&archive, header)?;
             assert_eq!(
-                unseal(&container, "").unwrap_err().to_string(),
-                "The file is not a supported Riot Switcher backup."
+                check_format(&archive).unwrap_err().kind(),
+                ErrorKind::InvalidData
             );
         }
+        Ok(())
     }
 }

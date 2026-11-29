@@ -42,10 +42,7 @@ fn containment_checks_existing_windows_paths() -> io::Result<()> {
     ];
     fs::remove_dir(junction)?;
     for result in results {
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "reparse point in storage path"
-        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
     Ok(())
 }
@@ -54,14 +51,18 @@ fn containment_checks_existing_windows_paths() -> io::Result<()> {
 fn allocator_respects_disk_and_reserved_names() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    fs::write(root.join("PROFILE_A_B"), b"occupied by a file")?;
-    let reserved = allocate_profile_directory("A B", root, ["PROFILE_A_B_2"])?;
-    assert_eq!(reserved, "profile_a_b_3");
-    assert!(root.join(reserved).is_dir());
-    assert_eq!(
-        allocate_profile_directory("A B", root, ["PROFILE_A_B_2"])?,
-        "profile_a_b_4"
-    );
+    let occupied = "PROFILE_A_B";
+    let reserved = "PROFILE_A_B_2";
+    fs::write(root.join(occupied), b"occupied by a file")?;
+    let first = allocate_profile_directory("A B", root, [reserved])?;
+    let second = allocate_profile_directory("A B", root, [reserved])?;
+    for name in [&first, &second] {
+        assert!(!name.eq_ignore_ascii_case(occupied));
+        assert!(!name.eq_ignore_ascii_case(reserved));
+        assert!(root.join(name).is_dir());
+    }
+    assert!(!first.eq_ignore_ascii_case(&second));
+    assert_eq!(fs::read(root.join(occupied))?, b"occupied by a file");
     Ok(())
 }
 
@@ -83,9 +84,13 @@ fn rename_preserves_profile_directory_and_patchline_after_reopen() -> io::Result
     store.save_profile(Some(0), profile)?;
     drop(store);
     let store = Store::open(temp.path().to_owned())?;
-    assert_eq!(store.profiles()[0].profile_name, "After");
-    assert_eq!(store.profiles()[0].directory_name, directory);
-    assert!(!store.profiles()[0].is_pbe(true));
-    assert_eq!(fs::read(saved)?, b"profile-owned data");
+    let reopened = &store.profiles()[0];
+    assert_eq!(reopened.profile_name, "After");
+    assert_eq!(reopened.directory_name, directory);
+    assert!(!reopened.is_pbe(true));
+    let session = store
+        .profile_directory(&reopened.directory_name)?
+        .join("client.config.yaml");
+    assert_eq!(fs::read(session)?, b"profile-owned data");
     Ok(())
 }

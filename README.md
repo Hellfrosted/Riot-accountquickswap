@@ -24,6 +24,14 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 
 ![Stay signed in](.github/assets/stay_signed_in.gif)
 
+## Profile backgrounds
+
+Choose a League of Legends preset or upload your own image in the account
+editor. Profiles using a removed preset show the default League background;
+uploaded images are unchanged. For more options, Riot publishes images on its
+[Wild Rift wallpapers](https://wildrift.leagueoflegends.com/en-sg/news/community/wild-rift-desktop-and-mobile-wallpapers/)
+and [VALORANT media](https://playvalorant.com/en-us/media/) pages.
+
 ## Resizable window
 
 Riot Switcher uses a standard resizable Windows window. Drag any edge or corner

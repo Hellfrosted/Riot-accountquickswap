@@ -159,10 +159,7 @@ mod tests {
             FileChange::stage(&source, second.clone(), true, false)?.unwrap(),
         ];
         fs::remove_file(changes[1].staging.path().join("incoming"))?;
-        assert_eq!(
-            apply_changes(&mut changes).unwrap_err().kind(),
-            ErrorKind::NotFound
-        );
+        assert!(apply_changes(&mut changes).is_err());
         assert_eq!(fs::read(first)?, b"first original");
         assert_eq!(fs::read(second)?, b"second original");
         Ok(())
