@@ -134,6 +134,7 @@ struct Desktop {
     wallpapers: HashMap<String, Image>,
     wallpaper_results: Option<mpsc::Receiver<(String, Image)>>,
     thumbnails: Vec<Image>,
+    thumbnails_ready: bool,
     audio: Audio,
     status: String,
     dimensions: Option<(f32, f32)>,
@@ -199,6 +200,7 @@ impl Desktop {
             wallpapers: HashMap::new(),
             wallpaper_results: None,
             thumbnails: Vec::new(),
+            thumbnails_ready: false,
             audio: Audio::default(),
             status,
             dimensions: None,
@@ -254,12 +256,21 @@ impl Desktop {
         let Some(waker) = self.waker.clone() else {
             return;
         };
-        let assets = Assets::new(waker);
-        if self.page == Page::Editor {
-            self.thumbnails = assets.thumbnails();
-        }
-        self.assets = Some(assets);
+        self.assets = Some(Assets::new(waker));
         self.load_wallpapers(true);
+        if self.page == Page::Editor {
+            self.prepare_gallery();
+        }
+    }
+
+    fn prepare_gallery(&mut self) {
+        // Only decode if the gallery is used, and keep it warm until the window closes.
+        if self.thumbnails.is_empty()
+            && let Some(assets) = &self.assets
+        {
+            self.thumbnails = assets.thumbnails();
+            self.thumbnails_ready = self.thumbnails.iter().all(Image::is_ready);
+        }
     }
 
     fn refresh_wallpapers(&mut self) {
@@ -366,7 +377,6 @@ impl Desktop {
 
     fn leave_editor(&mut self, page: Page) {
         if self.page == Page::Editor {
-            self.thumbnails.clear();
             self.editor.upload = None;
         }
         self.page = page;
@@ -380,11 +390,7 @@ impl Desktop {
             .and_then(|index| self.profiles().get(index).cloned())
             .unwrap_or_else(Profile::empty);
         self.editor = Editor::new(existing, profile);
-        if self.thumbnails.is_empty()
-            && let Some(assets) = &self.assets
-        {
-            self.thumbnails = assets.thumbnails();
-        }
+        self.prepare_gallery();
         self.page = Page::Editor;
     }
 
@@ -542,6 +548,13 @@ impl Desktop {
 
     fn poll(&mut self, seconds: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_operation();
+        if !self.thumbnails_ready
+            && !self.thumbnails.is_empty()
+            && self.thumbnails.iter().all(Image::is_ready)
+        {
+            self.thumbnails_ready = true;
+            changed |= self.page == Page::Editor;
+        }
         if let Some(results) = &self.wallpaper_results {
             for (path, image) in results.try_iter() {
                 self.wallpapers.insert(path, image);
@@ -823,6 +836,7 @@ impl Desktop {
             self.wallpaper_results = None;
             self.wallpapers.clear();
             self.thumbnails.clear();
+            self.thumbnails_ready = false;
             self.assets = None;
             self.audio = Audio::default();
             CloseResponse::Close
@@ -928,8 +942,14 @@ fn main() -> io::Result<()> {
     spec.families = ("Spiegel", "ui-monospace");
     spec.setup = Some(Desktop::setup);
     spec.poll = Some(Desktop::poll);
-    spec.on_key =
-        Some(|desktop, event: &KeyEvent, _| event.key == Key::Escape && desktop.dismiss());
+    spec.on_key = Some(|desktop, event: &KeyEvent, tx| {
+        let page = desktop.page;
+        let handled = event.key == Key::Escape && desktop.dismiss();
+        if desktop.page != page {
+            tx.instant();
+        }
+        handled
+    });
     let app = App::new(spec)
         .init(move || desktop)
         // The normal accounts view can render on the CPU. Let Rune start the GPU

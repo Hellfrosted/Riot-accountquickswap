@@ -23,6 +23,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const PROCESSES: &[&str] = &[
     CLIENT_EXE,
+    "Riot Client.exe",
     "RiotClientUx.exe",
     "RiotClientUxRender.exe",
     "LeagueClient.exe",
@@ -85,6 +86,8 @@ impl RiotClient {
 
     fn launch(&self, pbe: bool, proxy: Option<&crate::presence::Proxy>) -> io::Result<()> {
         let mut launcher = Command::new(self.install.join(CLIENT_EXE));
+        // Electron-based hosts can pass this to us; Riot's Electron UI needs normal app mode.
+        launcher.env_remove("ELECTRON_RUN_AS_NODE");
         launcher.current_dir(&self.install).args([
             "--launch-product=league_of_legends",
             if pbe {

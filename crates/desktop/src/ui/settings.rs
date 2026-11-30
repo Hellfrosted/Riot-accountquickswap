@@ -66,9 +66,10 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
                     )
                     .wrap(),
                 )
-                .on_press(move |s: &mut Desktop| {
+                .on_press_tx(move |s: &mut Desktop, tx| {
                     s.settings_tab = item;
                     s.play(Cue::Navigation);
+                    tx.instant();
                 })
         }));
     let options = match tab {

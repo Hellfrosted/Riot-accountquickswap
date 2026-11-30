@@ -134,10 +134,6 @@ fn action(title: &str, t: &Theme, run: impl Fn(&mut Desktop) + 'static) -> El {
         .on_press(run)
 }
 
-fn transition() -> Transition {
-    Transition::offset(0.0, 12.0).combined(Transition::opacity())
-}
-
 fn heading(title: &str, t: &Theme) -> El {
     col()
         .gap(8.0)
@@ -178,7 +174,10 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
                     if active { t.accent } else { Color::TRANSPARENT },
                 )
                 .child(t.label(title, 16.0, if active { t.foreground } else { t.muted }))
-                .on_press(move |s: &mut Desktop| s.show(page))
+                .on_press_tx(move |s: &mut Desktop, tx| {
+                    s.show(page);
+                    tx.instant();
+                })
         });
     row()
         .w_full()
@@ -194,7 +193,10 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
             primary("Add account", "Add account", t)
                 .checked(s.page == Page::Editor)
                 .child(t.label("Add account", 16.0, t.foreground))
-                .on_press(|s: &mut Desktop| s.show(Page::Editor)),
+                .on_press_tx(|s: &mut Desktop, tx| {
+                    s.show(Page::Editor);
+                    tx.instant();
+                }),
         )
 }
 
@@ -205,7 +207,6 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
         .w_full()
         .min_h(0.0)
         .gap(20.0)
-        .transition(Transition::opacity())
         .child(heading("Accounts", t));
     if s.profiles().is_empty() && s.store.is_some() {
         return page.child(
@@ -255,8 +256,6 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
                 .hover_border(t.accent)
                 .motion(motion::SNAPPY)
                 .animate_layout()
-                .transition(transition())
-                .enter_delay((index.min(12) as f32) * 0.025)
                 .on_drawn_layout(move |s: &mut Desktop, rect| {
                     s.card_bounds.insert(directory.clone(), rect);
                 });
@@ -401,7 +400,14 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             .gap(8.0)
             .flex_wrap()
             .items_center()
-            .child(action("Edit", t, move |s| s.edit(Some(index))))
+            .child(
+                button("Edit", "Edit", t)
+                    .child(t.label("Edit", 15.0, t.foreground))
+                    .on_press_tx(move |s: &mut Desktop, tx| {
+                        s.edit(Some(index));
+                        tx.instant();
+                    }),
+            )
             .child(action("Delete", t, move |s| {
                 s.delete_confirmation = Some(Deletion::One(index));
                 s.play(Cue::Click);
@@ -502,7 +508,10 @@ fn editor(s: &Desktop, t: &Theme) -> El {
     );
     let background = s.editor.profile.custom_background_image.as_str();
     let default_selected = s.editor.upload.is_none() && background.is_empty();
-    let pictures =
+    // Pending pixels never enter the view: publish the whole gallery in one frame.
+    let pictures = if !s.thumbnails_ready {
+        t.label("Loading backgrounds…", 15.0, t.muted)
+    } else {
         row().w_full().flex_wrap().gap(8.0).children(
             assets::PRESETS.iter().zip(&s.thumbnails).enumerate().map(
                 |(index, ((path, _), image))| {
@@ -530,7 +539,8 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                         })
                 },
             ),
-        );
+        )
+    };
     let details = col()
         .w_full()
         .padding(12.0)
@@ -644,7 +654,6 @@ fn editor(s: &Desktop, t: &Theme) -> El {
         .w_full()
         .min_h(0.0)
         .gap(18.0)
-        .transition(transition())
         .child(heading(
             if s.editor.existing.is_some() {
                 "Edit account"
@@ -659,13 +668,25 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                 .w_full()
                 .justify_end()
                 .gap(8.0)
-                .child(action("Cancel", t, |s| {
-                    s.dismiss();
-                }))
+                .child(
+                    button("Cancel", "Cancel", t)
+                        .child(t.label("Cancel", 15.0, t.foreground))
+                        .on_press_tx(|s: &mut Desktop, tx| {
+                            s.dismiss();
+                            if s.page != Page::Editor {
+                                tx.instant();
+                            }
+                        }),
+                )
                 .child(
                     primary("Save account", "Save account", t)
                         .child(t.label("Save account", 15.0, t.foreground))
-                        .on_press(Desktop::save_editor),
+                        .on_press_tx(|s: &mut Desktop, tx| {
+                            s.save_editor();
+                            if s.page != Page::Editor {
+                                tx.instant();
+                            }
+                        }),
                 ),
         )
 }
@@ -861,7 +882,8 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
     {
         if s.page == Page::Accounts {
             root = root.child(
-                el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+                el().key("accounts-backdrop")
+                    .pin(None, Some(0.0), Some(0.0), Some(0.0))
                     .w(880.0)
                     .child(
                         picture(&a.default_background, SurfaceFit::Fill)
@@ -883,6 +905,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
         }
         root = root.child(
             picture(&a.pattern, SurfaceFit::Fill)
+                .key("desktop-pattern")
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
@@ -891,6 +914,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
     }
     root = root.child(
         col()
+            .key("desktop-shell")
             .w_full()
             .h_full()
             .child(navigation(s, &t))

@@ -181,13 +181,14 @@ client.
 
 `cargo test --locked -p riot-switcher benchmark_switch -- --ignored --nocapture`
 compares two shutdown strategies using a disposable process and temporary profiles.
-It times the session transaction through a fake launch, not League readiness.
+It times the session transaction through a fake launch, not Riot Client readiness.
 
-Measure click-to-ready separately with dedicated test accounts on a separate
-Windows installation. Use the same saved sessions, patchline, client version and
-starting conditions for both builds. In a local recording, mark the first Play
-click and the first frame where the League home screen is usable and shows the
-expected account. Count wrong accounts, login prompts, additional clicks, and
+Measure click-to-ready separately with signed-in test profiles. Use the same
+saved sessions, patchlines, client version and starting conditions for both
+builds. In a local recording, mark the first Play click in Riot Switcher and
+the first frame where Riot Client is usable on the expected account and
+patchline. League itself does not need to open. Count wrong accounts, login
+prompts, additional clicks, and
 attempts that exceed the agreed timeout as failures. Keep those attempts in the
 success-rate denominator and report timing only for successful attempts. Use at
 least 150 attempts per build and alternate builds to account for client and
