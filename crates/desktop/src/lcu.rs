@@ -18,6 +18,8 @@ use std::{
 use zeroize::Zeroizing;
 
 const POLL: Duration = Duration::from_secs(2);
+const STARTUP_POLL: Duration = Duration::from_millis(250);
+const STARTUP_WINDOW: Duration = Duration::from_secs(20);
 const IDLE: Duration = Duration::from_secs(60);
 const MAX_RESPONSE: u64 = 2 * 1024 * 1024;
 
@@ -167,6 +169,8 @@ fn run(
     else {
         return;
     };
+    let started = Instant::now();
+    let mut published = false;
     let mut previous_pid = None;
     let mut tried_injection = false;
     let mut last_fetch = None;
@@ -205,6 +209,7 @@ fn run(
                 if results.send(stats).is_err() {
                     break;
                 }
+                published = true;
                 waker();
                 if follower && !tried_injection && !stopped.load(Ordering::Relaxed) {
                     tried_injection = true;
@@ -235,8 +240,13 @@ fn run(
                 }
             }
         }
+        let poll = if !published && started.elapsed() < STARTUP_WINDOW {
+            STARTUP_POLL
+        } else {
+            POLL
+        };
         if !matches!(
-            stop.recv_timeout(POLL),
+            stop.recv_timeout(poll),
             Err(mpsc::RecvTimeoutError::Timeout)
         ) {
             break;

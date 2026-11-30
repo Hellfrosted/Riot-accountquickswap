@@ -116,7 +116,6 @@ pub struct Assets {
     pub headless: bool,
     pub default_background: Image,
     pub pattern: Image,
-    pub league_art: Image,
     pub logo: Image,
     pub play: Image,
     pub stop: Image,
@@ -132,12 +131,15 @@ impl Assets {
                     .iter()
                     .any(|flag| arg == *flag)
             });
-        let league_art = &asset!("backgrounds/profiles_bg/20.webp")[..];
         let assets = Self {
-            default_background: cache.load_scaled(league_art, 420.0, 2.0),
+            // The 880-DIP backdrop and the cards share one decoded image.
+            default_background: cache.load_scaled(
+                &asset!("backgrounds/profiles_bg/20.webp")[..],
+                880.0,
+                1.5,
+            ),
             pattern: cache.load(&asset!("icons/hextech/hextech-lines-bg.png")[..]),
-            league_art: cache.load(league_art),
-            logo: cache.load(&asset!("icon_nobg.png")[..]),
+            logo: cache.load_scaled(&asset!("icon_nobg.png")[..], 36.0, 3.0),
             play: cache.load(&asset!("icons/ui/icon_play.png")[..]),
             stop: cache.load(&asset!("icons/ui/icon_stop.png")[..]),
             cache,
@@ -146,7 +148,6 @@ impl Assets {
         for image in [
             &assets.default_background,
             &assets.pattern,
-            &assets.league_art,
             &assets.logo,
             &assets.play,
             &assets.stop,

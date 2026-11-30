@@ -160,6 +160,42 @@ default. For a screenshot, run
 from the app omit raw errors, paths, account names and tokens; the UI still
 shows detailed errors, so check screenshots for private data outside preview.
 
+### Performance measurements
+
+Save the baseline release executable before building the candidate. Run both on
+the same Windows machine, display scale, and power plan without a build or game
+running. Use several fresh launches of each executable, alternating their order:
+
+```powershell
+./scripts/measure-idle.ps1 -Executable ./target/riot-switcher-baseline.exe -Runs 1
+./scripts/measure-idle.ps1 -Executable ./target/release/riot-switcher.exe -Runs 1
+```
+
+The output includes the executable hash and byte size, process CPU time, private
+bytes, and working set for the visible preview accounts screen. Report the
+median of the per-run medians for private bytes and working set separately.
+Compare the same idle scenario on each build. Pass `-Tray` to measure a separate
+scenario: the app closed to the notification area using an
+empty, isolated data directory. Neither scenario exercises a signed-in Riot
+client.
+
+`cargo test --locked -p riot-switcher benchmark_switch -- --ignored --nocapture`
+compares two shutdown strategies using a disposable process and temporary profiles.
+It times the session transaction through a fake launch, not League readiness.
+
+Measure click-to-ready separately with dedicated test accounts on a separate
+Windows installation. Use the same saved sessions, patchline, client version and
+starting conditions for both builds. In a local recording, mark the first Play
+click and the first frame where the League home screen is usable and shows the
+expected account. Count wrong accounts, login prompts, additional clicks, and
+attempts that exceed the agreed timeout as failures. Keep those attempts in the
+success-rate denominator and report timing only for successful attempts. Use at
+least 150 attempts per build and alternate builds to account for client and
+network variation. Zero failures in 150 independent attempts puts the exact
+one-sided 95% lower confidence bound just above 98%. Report the median (p50),
+nearest-rank p95, sample counts, and timeout together. A process launch or a
+switcher status message does not count as ready.
+
 ### Local release gate
 
 Update the version in [`crates/desktop/Cargo.toml`](crates/desktop/Cargo.toml)

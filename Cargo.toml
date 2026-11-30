@@ -4,8 +4,11 @@ default-members = ["crates/desktop"]
 resolver = "2"
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
+opt-level = "z"
+lto = "fat"
+# A single frontend unit overflows LLVM's 4 GiB buffer on the pinned toolchain.
+codegen-units = 4
+strip = "debuginfo"
 
 # Rune uses these forked crates for its renderer, window host, text and accessibility.
 # Cargo applies patches only from the consuming workspace root.

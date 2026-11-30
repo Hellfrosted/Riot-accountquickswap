@@ -417,21 +417,38 @@ fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static st
             t,
         );
     }
+    // Rune rejects empty menu IDs; only the stored setting uses an empty string.
+    const NO_SOURCE: &str = "none";
+    const PROFILE_PREFIX: &str = "profile:";
+    let selected_id = selected.map_or_else(
+        || NO_SOURCE.to_owned(),
+        |profile| format!("{PROFILE_PREFIX}{}", profile.directory_name),
+    );
     dropdown(
         key,
         label,
         selected.map_or(t.tr("Choose an account"), |profile| profile.display_name()),
         PopupMenu::picker(
-            std::iter::once(("", t.tr("No source"))).chain(
-                s.profiles()
-                    .iter()
-                    .map(|profile| (profile.directory_name.as_str(), profile.display_name())),
+            std::iter::once((NO_SOURCE.to_owned(), t.tr("No source"))).chain(
+                s.profiles().iter().map(|profile| {
+                    (
+                        format!("{PROFILE_PREFIX}{}", profile.directory_name),
+                        profile.display_name(),
+                    )
+                }),
             ),
-            selected.map_or("", |profile| profile.directory_name.as_str()),
+            &selected_id,
         ),
         t,
         move |s, id, _| {
-            s.set_config(key, json!(id));
+            let directory = if id == NO_SOURCE {
+                ""
+            } else if let Some(directory) = id.strip_prefix(PROFILE_PREFIX) {
+                directory
+            } else {
+                return;
+            };
+            s.set_config(key, json!(directory));
             s.play(Cue::Toggle);
         },
     )

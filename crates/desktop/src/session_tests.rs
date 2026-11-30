@@ -86,22 +86,23 @@ fn native_snapshot_includes_our_process() -> io::Result<()> {
 #[test]
 #[ignore = "launches and stops a disposable Windows process to time switching"]
 fn benchmark_switch() -> io::Result<()> {
-    fn legacy_snapshot() -> io::Result<Vec<(String, u32)>> {
-        let output = system_command("tasklist.exe")
-            .args(["/FO", "CSV", "/NH"])
+    fn baseline_stop(image: &str) -> io::Result<()> {
+        let _ = system_command("taskkill.exe")
+            .args(["/F", "/T", "/IM", image])
             .output()?;
-        let processes: Vec<_> = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let (image, rest) = line.trim().strip_prefix('"')?.split_once("\",\"")?;
-                let (pid, _) = rest.split_once('"')?;
-                Some((image.to_owned(), pid.parse::<u32>().ok()?))
-            })
-            .collect();
-        if !output.status.success() || processes.is_empty() {
-            return Err(invalid("Could not read the Windows process list."));
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut clear = false;
+        while Instant::now() < deadline {
+            let now_clear = !process_snapshot()?
+                .iter()
+                .any(|(running, _)| running.eq_ignore_ascii_case(image));
+            if clear && now_clear {
+                return Ok(());
+            }
+            clear = now_clear;
+            thread::sleep(Duration::from_millis(250));
         }
-        Ok(processes)
+        Err(invalid("Baseline did not confirm shutdown."))
     }
     fn fixture_image() -> String {
         format!("RS_perf_{}.exe", std::process::id())
@@ -110,7 +111,7 @@ fn benchmark_switch() -> io::Result<()> {
         for mode in [run % 2, 1 - run % 2] {
             let mut fixture = Fixture::new()?;
             fixture.client.stop = if mode == 0 {
-                || stop_processes(&[&fixture_image()], legacy_snapshot)
+                || baseline_stop(&fixture_image())
             } else {
                 || stop_processes(&[&fixture_image()], process_snapshot)
             };
@@ -144,6 +145,46 @@ fn benchmark_switch() -> io::Result<()> {
             println!("switch,{run},{mode},{elapsed_ms:.3}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn clean_shutdown_does_not_spawn_taskkill() -> io::Result<()> {
+    let scans = std::cell::Cell::new(0);
+    confirm_shutdown(
+        &["fixture.exe"],
+        || {
+            scans.set(scans.get() + 1);
+            Ok(vec![("unrelated.exe".into(), 1)])
+        },
+        |_| panic!("nothing to stop"),
+    )?;
+    assert_eq!(scans.get(), 2);
+    Ok(())
+}
+
+#[test]
+fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Result<()> {
+    let scans = std::cell::Cell::new(0);
+    let kills = std::cell::Cell::new(0);
+    confirm_shutdown(
+        &["fixture.exe", "not-running.exe"],
+        || {
+            let scan = scans.get();
+            scans.set(scan + 1);
+            if scan == 1 || (scan >= 3 && kills.get() < 2) {
+                Ok(vec![("Fixture.EXE".into(), 1)])
+            } else {
+                Ok(Vec::new())
+            }
+        },
+        |running| {
+            assert_eq!(running, ["fixture.exe"]);
+            kills.set(kills.get() + 1);
+            Ok(())
+        },
+    )?;
+    assert_eq!(kills.get(), 2);
     Ok(())
 }
 

@@ -295,33 +295,58 @@ fn stop_processes(
     images: &[&str],
     snapshot: impl Fn() -> io::Result<Vec<(String, u32)>>,
 ) -> io::Result<()> {
+    confirm_shutdown(images, snapshot, kill_process_trees)
+}
+
+fn kill_process_trees(images: &[&str]) -> io::Result<()> {
     let mut kill = system_command("taskkill.exe");
     kill.args(["/F", "/T"]);
     for image in images {
         kill.args(["/IM", image]);
     }
-    let _ = kill.output()?;
+    // A process can exit between the snapshot and taskkill. Verify the actual
+    // result with another snapshot rather than trusting the command's status.
+    let _ = kill.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    Ok(())
+}
+
+fn confirm_shutdown(
+    images: &[&str],
+    snapshot: impl Fn() -> io::Result<Vec<(String, u32)>>,
+    kill: impl Fn(&[&str]) -> io::Result<()>,
+) -> io::Result<()> {
+    const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
+    const RETRY_INTERVAL: Duration = Duration::from_millis(500);
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut clear = false;
+    let mut next_kill = Instant::now();
+    let mut running = Vec::with_capacity(images.len());
     while Instant::now() < deadline {
-        let now_clear = !contains_process(&snapshot()?, images);
-        if clear && now_clear {
-            return Ok(());
+        let processes = snapshot()?;
+        running.clear();
+        running.extend(images.iter().copied().filter(|name| {
+            processes
+                .iter()
+                .any(|(image, _)| image.eq_ignore_ascii_case(name))
+        }));
+        if running.is_empty() {
+            if clear {
+                return Ok(());
+            }
+            clear = true;
+        } else {
+            clear = false;
+            if Instant::now() >= next_kill {
+                kill(&running)?;
+                next_kill = Instant::now() + RETRY_INTERVAL;
+                continue;
+            }
         }
-        clear = now_clear;
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(CONFIRM_INTERVAL);
     }
     Err(invalid(
         "Could not verify that Riot games and the client closed. Close them manually and retry.",
     ))
-}
-
-fn contains_process(snapshot: &[(String, u32)], images: &[&str]) -> bool {
-    snapshot.iter().any(|(image, _)| {
-        images
-            .iter()
-            .any(|process| image.eq_ignore_ascii_case(process))
-    })
 }
 
 pub fn system_command(program: &str) -> Command {

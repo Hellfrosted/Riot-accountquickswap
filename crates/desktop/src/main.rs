@@ -243,8 +243,22 @@ impl Desktop {
     }
 
     fn setup(&mut self, waker: Waker) {
-        self.assets = Some(Assets::new(waker.clone()));
         self.waker = Some(waker);
+        self.restore_view_assets();
+    }
+
+    fn restore_view_assets(&mut self) {
+        if self.assets.is_some() {
+            return;
+        }
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        let assets = Assets::new(waker);
+        if self.page == Page::Editor {
+            self.thumbnails = assets.thumbnails();
+        }
+        self.assets = Some(assets);
         self.load_wallpapers(true);
     }
 
@@ -345,9 +359,17 @@ impl Desktop {
         if page == Page::Editor {
             self.edit(None);
         } else {
-            self.page = page;
+            self.leave_editor(page);
         }
         self.play(Cue::Navigation);
+    }
+
+    fn leave_editor(&mut self, page: Page) {
+        if self.page == Page::Editor {
+            self.thumbnails.clear();
+            self.editor.upload = None;
+        }
+        self.page = page;
     }
 
     fn edit(&mut self, existing: Option<usize>) {
@@ -390,7 +412,7 @@ impl Desktop {
         match store.save_profile(self.editor.existing, profile) {
             Ok(()) => {
                 self.refresh_wallpapers();
-                self.page = Page::Accounts;
+                self.leave_editor(Page::Accounts);
                 self.status.clear();
                 self.play(Cue::Confirm);
             }
@@ -587,6 +609,11 @@ impl Desktop {
         }
     }
 
+    fn owns_active_session(&self, profile: &Profile) -> bool {
+        self.trusted_owner.as_deref() == Some(profile.profile_name.as_str())
+            && self.config(session::OWNER_KEY).as_str() == self.trusted_owner.as_deref()
+    }
+
     fn start_or_stop(&mut self, index: usize) {
         if self.preview_blocks() || self.operation.is_some() {
             return;
@@ -594,7 +621,7 @@ impl Desktop {
         let Some(target) = self.profiles().get(index).cloned() else {
             return;
         };
-        let stop = self.config(session::OWNER_KEY).as_str() == Some(target.profile_name.as_str());
+        let stop = self.owns_active_session(&target);
         let trusted = self.trusted_owner.clone();
         let watch = self.watch.take();
         let presence = self.presence.clone();
@@ -793,6 +820,11 @@ impl Desktop {
             return CloseResponse::Defer;
         }
         if self.tray_available && self.config("CloseToTray").as_bool().unwrap_or(false) {
+            self.wallpaper_results = None;
+            self.wallpapers.clear();
+            self.thumbnails.clear();
+            self.assets = None;
+            self.audio = Audio::default();
             CloseResponse::Close
         } else {
             tx.quit();
@@ -805,7 +837,7 @@ impl Desktop {
             self.play(Cue::Cancel);
             true
         } else if self.page == Page::Editor {
-            self.page = Page::Accounts;
+            self.leave_editor(Page::Accounts);
             self.play(Cue::Cancel);
             true
         } else {
@@ -828,6 +860,20 @@ fn reopening_preview_discards_account_edits() {
     assert_eq!(fresh.profiles()[0].display_name(), first);
     assert!(fresh.profiles().iter().any(|profile| !profile.is_pbe(true)));
     assert!(fresh.profiles().iter().any(|profile| profile.is_pbe(false)));
+}
+
+#[cfg(test)]
+#[test]
+fn recovered_profile_offers_play_until_this_app_launches_it() {
+    let mut desktop = Desktop::open_mode(true);
+    let profile = desktop.profiles()[0].clone();
+    desktop.set_config(session::OWNER_KEY, json!(profile.profile_name));
+    assert!(!desktop.owns_active_session(&profile));
+
+    desktop.trusted_owner = Some(profile.profile_name.clone());
+    assert!(desktop.owns_active_session(&profile));
+    desktop.set_config(session::OWNER_KEY, json!(""));
+    assert!(!desktop.owns_active_session(&profile));
 }
 
 #[cfg(test)]
@@ -886,12 +932,21 @@ fn main() -> io::Result<()> {
         Some(|desktop, event: &KeyEvent, _| event.key == Key::Escape && desktop.dismiss());
     let app = App::new(spec)
         .init(move || desktop)
+        // The normal accounts view can render on the CPU. Let Rune start the GPU
+        // only when a frame needs it rather than warming it in the background.
+        .cpu_first(rune::CpuFirst::Only)
         .keep_running()
+        .release_gpu_when_closed()
         .on_close_request(Desktop::close);
     let handle = app.handle();
     let mut tray = None;
     app.on_ready(move |_| {
-        if preview || tray.is_some() {
+        if preview {
+            return;
+        }
+        if tray.is_some() {
+            // Rune runs on_ready again for the reopened native window.
+            handle.update(|s, _| s.restore_view_assets());
             return;
         }
         let cache = ImageCache::new(Arc::new(|| {}));
