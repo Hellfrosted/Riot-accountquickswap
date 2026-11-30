@@ -1,7 +1,9 @@
 use super::{Theme, action, button, choice, color, pick_backup, pick_client};
 use crate::{Deletion, Desktop, audio::Cue, language};
+use fluent_bundle::FluentArgs;
 use rune::{Color, El, HasPopup, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
 use serde_json::json;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum SettingsTab {
@@ -26,10 +28,10 @@ impl SettingsTab {
 
     fn title(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Appearance => "Appearance",
-            Self::Sync => "Shared settings",
-            Self::Data => "Account data",
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Sync => "shared-settings",
+            Self::Data => "account-data",
         }
     }
 }
@@ -40,7 +42,7 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
         .w(150.0 + (t.scale - 1.0) * 92.0)
         .gap(4.0)
         .child(
-            text(t.tr("Settings"))
+            text(t.tr("settings"))
                 .font(t.title(26.0))
                 .color(t.foreground),
         )
@@ -154,7 +156,10 @@ fn dropdown(
         label,
         choices().child(
             button(key, label, t)
-                .label(format!("{}: {value}", t.tr(label)))
+                .label(t.message(
+                    "setting-value",
+                    FluentArgs::from_iter([("label", t.tr(label).as_ref()), ("value", value)]),
+                ))
                 .has_popup(HasPopup::Menu)
                 .w(180.0 + (t.scale - 1.0) * 110.0)
                 .h(30.0 + (t.scale - 1.0) * 18.0)
@@ -191,17 +196,31 @@ fn config_picker(
     selected: &str,
     t: &Theme,
 ) -> El {
+    let title = |value| {
+        if key == "SelectedLanguage" {
+            Cow::Borrowed(value)
+        } else {
+            t.tr(value)
+        }
+    };
     let &(id, value) = options
         .iter()
-        .find(|(id, _)| *id == selected)
+        .find(|(id, _)| *id == selected || id.replace('_', "-").eq_ignore_ascii_case(selected))
         .unwrap_or(&options[0]);
     dropdown(
         key,
         label,
-        t.tr(value),
-        PopupMenu::picker(options.iter().map(|(id, title)| (*id, t.tr(title))), id),
+        &title(value),
+        PopupMenu::picker(options.iter().map(|(id, value)| (*id, title(value))), id),
         t,
-        move |s, id, _| s.set_config(key, json!(id)),
+        move |s, id, tx| {
+            let before = super::color_scheme(s);
+            s.set_config(key, json!(id));
+            let after = super::color_scheme(s);
+            if before != after {
+                tx.set_color_scheme(after);
+            }
+        },
     )
 }
 
@@ -213,7 +232,7 @@ fn general(s: &Desktop, t: &Theme) -> El {
         .filter(|path| !path.is_empty());
     sections()
         .child(
-            section("Riot Client", t)
+            section("riot-client", t)
                 .child(
                     row()
                         .w_full()
@@ -225,10 +244,12 @@ fn general(s: &Desktop, t: &Theme) -> El {
                                 .grow(1.0)
                                 .min_w(0.0)
                                 .gap(3.0)
-                                .child(t.label("Riot Client location", 15.0, t.foreground).wrap())
+                                .child(t.label("riot-client-location", 15.0, t.foreground).wrap())
                                 .child(
                                     t.raw(
-                                        location.unwrap_or(t.tr("No folder selected")),
+                                        location
+                                            .map(Cow::Borrowed)
+                                            .unwrap_or_else(|| t.tr("no-folder-selected")),
                                         14.0,
                                         t.muted,
                                     )
@@ -236,50 +257,61 @@ fn general(s: &Desktop, t: &Theme) -> El {
                                 ),
                         )
                         .child(
-                            button("select-riot-client", "Browse folders", t)
-                                .child(t.label("Browse folders", 15.0, t.foreground))
+                            button("select-riot-client", "browse-folders", t)
+                                .child(t.label("browse-folders", 15.0, t.foreground))
                                 .on_press_tx(pick_client),
                         ),
                 )
                 .child(setting_row(
-                    "Default channel",
-                    choices().children([("LIVE", false), ("PBE", true)].map(|(title, value)| {
+                    "channel-for-older-accounts",
+                    choices().children([("live", false), ("pbe", true)].map(|(title, value)| {
                         option(title, pbe == value, t, move |s| {
                             s.set_config("UsePbe", json!(value))
                         })
                     })),
                     t,
                 ))
-                .child(toggle(s, t, "Appear offline", "AppearOffline", false)),
+                .child(toggle(s, t, "appear-offline", "AppearOffline", false)),
         )
         .child(
-            section("Launcher", t)
-                .child(toggle(s, t, "App audio", "AppAudioEnabled", true))
-                .child(toggle(s, t, "Close to tray", "CloseToTray", false))
-                .child(toggle(s, t, "Check for updates", "CheckForUpdates", true)),
+            section("launcher", t)
+                .child(toggle(s, t, "app-audio", "AppAudioEnabled", true))
+                .child(toggle(s, t, "close-to-tray", "CloseToTray", false))
+                .child(toggle(s, t, "check-for-updates", "CheckForUpdates", true)),
         )
 }
 
 fn appearance(s: &Desktop, t: &Theme) -> El {
     let style = super::ui_style(s);
     let accent = s.config("AccentColor").as_str().unwrap_or("white");
-    let locale = s.config("SelectedLanguage").as_str().unwrap_or("en_US");
-    let mut theme = section("Interface", t).child(config_picker(
+    let locale = language::picker_locale(s.config("SelectedLanguage").as_str().unwrap_or("en_US"));
+    let mut theme = section("interface", t).child(config_picker(
         "UIStyle",
-        "Theme",
+        "theme",
         &[
-            ("league_client", "League Client"),
-            ("clean", "Clean"),
-            ("fancy", "Fancy"),
+            ("league_client", "league-client"),
+            ("valorant", "valorant"),
+            ("tft", "teamfight-tactics"),
+            ("2xko", "game-2xko"),
+            ("clean", "clean"),
+            ("fancy", "fancy"),
         ],
         style,
         t,
     ));
-    if !t.league {
+    if super::game_theme(style) {
+        theme = theme.child(config_picker(
+            "ThemeMode",
+            "color-mode",
+            &[("dark", "dark"), ("light", "light")],
+            if t.light { "light" } else { "dark" },
+            t,
+        ));
+    } else {
         theme = theme.child(setting_row(
-            "Accent color",
+            "accent-color",
             choices().children(super::ACCENTS.map(|(key, tint)| {
-                button(key, key, t)
+                button(key, &format!("accent-{key}"), t)
                     .size(30.0, 30.0)
                     .checked(accent == key)
                     .fill(color(tint))
@@ -304,7 +336,7 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
     let size = format!("{:.0}", t.scale * 100.0);
     let text_size = dropdown(
         "TextScale",
-        "Text size",
+        "text-size",
         &format!("{size}%"),
         PopupMenu::picker(SIZES.map(|p| (p.to_string(), format!("{p}%"))), &size),
         t,
@@ -316,8 +348,8 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
     );
     let window_size = dropdown(
         "window-presets",
-        "Window size",
-        t.tr("Choose a preset"),
+        "window-size",
+        &t.tr("choose-a-preset"),
         PopupMenu::new().items(
             WINDOWS
                 .into_iter()
@@ -338,17 +370,17 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
     sections()
         .child(theme)
         .child(
-            section("Text and language", t)
+            section("text-and-language", t)
                 .child(config_picker(
                     "SelectedLanguage",
-                    "Language",
+                    "language",
                     &language::LANGUAGES,
                     locale,
                     t,
                 ))
                 .child(text_size),
         )
-        .child(section("Window", t).child(window_size))
+        .child(section("window", t).child(window_size))
 }
 
 fn sync(s: &Desktop, t: &Theme) -> El {
@@ -359,49 +391,49 @@ fn sync(s: &Desktop, t: &Theme) -> El {
 
     let targets = [
         (
-            "Riot Client language",
+            "riot-client-language",
             "SyncRiotClientSettings",
-            "Riot Client source",
+            "riot-client-source",
             RIOT_SOURCE,
-            "Client language only.",
+            "sync-client-description",
         ),
         (
-            "League of Legends settings",
+            "league-of-legends-settings",
             "SyncGameSettings",
-            "League settings source",
+            "league-settings-source",
             LEAGUE_SOURCE,
-            "Hotkeys, gameplay, audio and display.",
+            "sync-league-description",
         ),
         (
-            "Standalone TFT settings",
+            "standalone-tft-settings",
             Target::Tft.key(),
-            "TFT settings source",
+            "tft-settings-source",
             Target::Tft.source_key(),
-            "Local audio mixer and display settings.",
+            "sync-tft-description",
         ),
         (
-            "VALORANT settings",
+            "valorant-settings",
             Target::ValorantHost.key(),
-            "VALORANT settings source",
+            "valorant-settings-source",
             Target::ValorantHost.source_key(),
-            "Local audio quality and display only. Crosshairs and keybinds stay with the account.",
+            "sync-valorant-description",
         ),
     ];
     let default_enabled = targets
         .iter()
         .any(|(_, key, ..)| s.config(key).as_bool().unwrap_or(false));
     sections()
-        .child(section("Preferences", t).child(toggle(
+        .child(section("preferences", t).child(toggle(
             s,
             t,
-            "Sync settings",
+            "sync-settings",
             "SyncSettingsEnabled",
             default_enabled,
         )))
         .children(targets.map(|(title, key, label, source_key, detail)| {
             section(title, t)
                 .child(t.label(detail, 13.0, t.muted).padding(4.0).wrap())
-                .child(toggle(s, t, "Share settings", key, false))
+                .child(toggle(s, t, "share-settings", key, false))
                 .child(settings_source(s, t, label, source_key))
         }))
 }
@@ -414,7 +446,7 @@ fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static st
     if s.profiles().is_empty() {
         return setting_row(
             label,
-            choices().child(t.label("No accounts", 14.0, t.muted)),
+            choices().child(t.label("no-accounts", 14.0, t.muted)),
             t,
         );
     }
@@ -428,13 +460,16 @@ fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static st
     dropdown(
         key,
         label,
-        selected.map_or(t.tr("Choose an account"), |profile| profile.display_name()),
+        &selected.map_or_else(
+            || t.tr("choose-an-account"),
+            |profile| Cow::Borrowed(profile.display_name()),
+        ),
         PopupMenu::picker(
-            std::iter::once((NO_SOURCE.to_owned(), t.tr("No source"))).chain(
+            std::iter::once((NO_SOURCE.to_owned(), t.tr("no-source").into_owned())).chain(
                 s.profiles().iter().map(|profile| {
                     (
                         format!("{PROFILE_PREFIX}{}", profile.directory_name),
-                        profile.display_name(),
+                        profile.display_name().to_owned(),
                     )
                 }),
             ),
@@ -458,26 +493,26 @@ fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static st
 fn data(t: &Theme) -> El {
     sections()
         .child(
-            section("Accounts", t)
+            section("accounts", t)
                 .child(setting_row(
-                    "Encrypted backups",
+                    "encrypted-backups",
                     choices()
                         .child(
-                            button("export-backup", "Export backup", t)
-                                .child(t.label("Export backup", 15.0, t.foreground))
+                            button("export-backup", "export-backup", t)
+                                .child(t.label("export-backup", 15.0, t.foreground))
                                 .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, true)),
                         )
                         .child(
-                            button("import-backup", "Restore backup", t)
-                                .child(t.label("Restore backup", 15.0, t.foreground))
+                            button("import-backup", "restore-backup", t)
+                                .child(t.label("restore-backup", 15.0, t.foreground))
                                 .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, false)),
                         ),
                     t,
                 ))
                 .child(setting_row(
-                    "Profiles and sessions",
+                    "profiles-and-sessions",
                     choices().child(
-                        action("Delete all profiles", t, |s| {
+                        action("delete-all-profiles", t, |s| {
                             if s.operation.is_none() && !s.profiles().is_empty() {
                                 s.delete_confirmation = Some(Deletion::All);
                             }
@@ -488,17 +523,17 @@ fn data(t: &Theme) -> El {
                 )),
         )
         .child(
-            section("Maintenance", t)
+            section("maintenance", t)
                 .child(setting_row(
-                    "Log files",
-                    choices().child(action("Clean logs", t, Desktop::clean_logs)),
+                    "log-files",
+                    choices().child(action("clean-logs", t, Desktop::clean_logs)),
                     t,
                 ))
                 .child(setting_row(
-                    "Vanguard",
+                    "vanguard",
                     choices()
-                        .child(action("Start Vanguard", t, |s| s.change_vanguard(true)))
-                        .child(action("Stop Vanguard", t, |s| s.change_vanguard(false))),
+                        .child(action("start-vanguard", t, |s| s.change_vanguard(true)))
+                        .child(action("stop-vanguard", t, |s| s.change_vanguard(false))),
                     t,
                 )),
         )
@@ -524,7 +559,7 @@ fn toggle(s: &Desktop, t: &Theme, title: &str, key: &'static str, default: bool)
                         .min_w(0.0)
                         .wrap(),
                 )
-                .child(t.label(if enabled { "On" } else { "Off" }, 13.0, t.muted))
+                .child(t.label(if enabled { "on" } else { "off" }, 13.0, t.muted))
                 .child(
                     row()
                         .size(36.0, 18.0)

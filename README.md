@@ -26,14 +26,30 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 
 ## Profile backgrounds
 
-Choose a League of Legends, VALORANT, or Teamfight Tactics preset, or upload
-your own image in the account editor. Profiles using a removed preset show
-the default League background.
+The account editor shows how your selected image will crop on a card. Browse
+League of Legends, VALORANT, or Teamfight Tactics for 16 featured images each,
+or find the older League images under League Archive. In the **2XKO** tab,
+choose a folder with your own artwork. The picker shows up to 16 valid images
+in filename order (PNG, JPEG, WebP or SVG, up to 16 MiB each). Saving an
+account copies its selected image into app data, so the original folder can move.
+You can also upload a single image directly.
 
 See the [preset artwork credits](crates/desktop/assets/backgrounds/profiles_bg/SOURCES.md).
 For more options, Riot publishes images on its
 [Wild Rift wallpapers](https://wildrift.leagueoflegends.com/en-sg/news/community/wild-rift-desktop-and-mobile-wallpapers/)
 and [VALORANT media](https://playvalorant.com/en-us/media/) pages.
+
+## Appearance and language
+
+In **Settings → Appearance**, the League, VALORANT, Teamfight Tactics and 2XKO
+interface themes each have dark and light modes. The theme does not change
+the artwork or launch channel of any account.
+
+Choose the interface language in the same settings tab. English, Brazilian
+Portuguese, Spanish (Spain), Simplified Chinese, Korean and Vietnamese are
+built in. The interface updates immediately, with English as a fallback.
+To edit a translation, update the matching [Fluent catalog](crates/desktop/localization)
+and keep its message IDs and variables in sync with `en_US.ftl`.
 
 ## Resizable window
 
@@ -46,9 +62,10 @@ columns instead of continuing to enlarge the cards.
 
 ## PBE (Public Beta Environment)
 
-Choose **LIVE** or **PBE** when adding or editing an account. Profiles without an
-explicit choice follow **Settings → General → Default channel**. Each account card shows
-its launch channel. PBE has its own install folder, config and LCU lockfile;
+Choose **LIVE** or **PBE** when adding or editing an account. New accounts start
+with **LIVE** selected. Older profiles without a saved channel follow
+**Settings → General → Channel for older accounts** until you save them with an
+explicit channel. Each account card shows its launch channel. PBE has its own install folder, config and LCU lockfile;
 login sessions remain per profile.
 
 ## Settings sync

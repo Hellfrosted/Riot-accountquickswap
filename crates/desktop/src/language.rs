@@ -1,4 +1,5 @@
-use std::{collections::HashMap, sync::OnceLock};
+use fluent_bundle::{FluentArgs, FluentResource, concurrent::FluentBundle};
+use std::{borrow::Cow, sync::OnceLock};
 
 pub const LANGUAGES: [(&str, &str); 6] = [
     ("en_US", "English (US)"),
@@ -9,55 +10,136 @@ pub const LANGUAGES: [(&str, &str); 6] = [
     ("vi_VN", "Tiếng Việt"),
 ];
 
-type Catalogs = HashMap<&'static str, HashMap<String, String>>;
+const SOURCES: [(&str, &str); LANGUAGES.len()] = [
+    ("en-US", include_str!("../localization/en_US.ftl")),
+    ("pt-BR", include_str!("../localization/pt_BR.ftl")),
+    ("zh-CN", include_str!("../localization/zh_CN.ftl")),
+    ("es-ES", include_str!("../localization/es_ES.ftl")),
+    ("ko-KR", include_str!("../localization/ko_KR.ftl")),
+    ("vi-VN", include_str!("../localization/vi_VN.ftl")),
+];
 
-pub fn translations(locale: &str) -> Option<&'static HashMap<String, String>> {
-    static CATALOGS: OnceLock<Catalogs> = OnceLock::new();
-    if locale == "en_US" {
-        return None;
-    }
-    CATALOGS
-        .get_or_init(|| {
-            [
-                ("pt_BR", include_str!("../localization/pt_BR.po")),
-                ("zh_CN", include_str!("../localization/zh_CN.po")),
-                ("es_ES", include_str!("../localization/es_ES.po")),
-                ("ko_KR", include_str!("../localization/ko_KR.po")),
-                ("vi_VN", include_str!("../localization/vi_VN.po")),
-            ]
-            .into_iter()
-            .map(|(code, source)| (code, parse(source)))
-            .collect()
+fn locale_index(locale: &str) -> usize {
+    LANGUAGES
+        .iter()
+        .zip(SOURCES)
+        .position(|((legacy, _), (tag, _))| {
+            locale.eq_ignore_ascii_case(legacy) || locale.eq_ignore_ascii_case(tag)
         })
-        .get(locale)
+        .unwrap_or(0)
 }
 
-fn parse(source: &str) -> HashMap<String, String> {
-    let mut catalog = HashMap::new();
-    let mut key = String::new();
-    let mut text = String::new();
-    let mut in_translation = false;
-    for line in source.lines().chain(["msgid \"\""]) {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("msgid ") {
-            if !key.is_empty() && !text.is_empty() {
-                catalog.insert(std::mem::take(&mut key), std::mem::take(&mut text));
-            }
-            key = serde_json::from_str(value).unwrap_or_default();
-            text.clear();
-            in_translation = false;
-        } else if let Some(value) = line.strip_prefix("msgstr ") {
-            text = serde_json::from_str(value).unwrap_or_default();
-            in_translation = true;
-        } else if line.starts_with('"')
-            && let Ok(value) = serde_json::from_str::<String>(line)
-        {
-            if in_translation {
-                text.push_str(&value);
-            } else {
-                key.push_str(&value);
+pub fn picker_locale(locale: &str) -> &'static str {
+    LANGUAGES[locale_index(locale)].0
+}
+
+type Bundle = FluentBundle<FluentResource>;
+
+#[derive(Clone, Copy)]
+pub struct Localizer {
+    selected: &'static Bundle,
+    english: &'static Bundle,
+}
+
+impl Localizer {
+    pub fn new(locale: &str) -> Self {
+        static BUNDLES: OnceLock<[Bundle; LANGUAGES.len()]> = OnceLock::new();
+        let bundles = BUNDLES.get_or_init(|| {
+            SOURCES.map(|(tag, source)| {
+                let resource =
+                    FluentResource::try_new(source.to_owned()).unwrap_or_else(|(_, errors)| {
+                        panic!("Invalid Fluent catalog {tag}: {errors:?}")
+                    });
+                let mut bundle =
+                    Bundle::new_concurrent(vec![tag.parse().expect("valid locale tag")]);
+                bundle.add_resource(resource).expect("unique message IDs");
+                bundle
+            })
+        });
+        Self {
+            selected: &bundles[locale_index(locale)],
+            english: &bundles[0],
+        }
+    }
+
+    pub fn text(self, id: &str) -> Cow<'static, str> {
+        self.format(id, None)
+    }
+
+    pub fn format(self, id: &str, args: Option<&FluentArgs<'_>>) -> Cow<'static, str> {
+        let resolve = |bundle: &'static Bundle| {
+            let pattern = bundle.get_message(id)?.value()?;
+            let mut errors = Vec::new();
+            let output = bundle.format_pattern(pattern, args, &mut errors);
+            (errors.is_empty() && !output.trim().is_empty()).then_some(output)
+        };
+        resolve(self.selected)
+            .or_else(|| resolve(self.english))
+            .unwrap_or_else(|| Cow::Owned(id.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn shipped_catalogs_cover_english_and_format_successfully() {
+        fn keys(source: &str) -> BTreeSet<&str> {
+            source
+                .lines()
+                .filter_map(|line| {
+                    let (id, _) = line.split_once(" =")?;
+                    (!id.starts_with([' ', '#'])).then_some(id)
+                })
+                .collect()
+        }
+        let english = keys(SOURCES[0].1);
+        let mut args = FluentArgs::new();
+        for id in ["name", "tier", "version", "label", "value", "number"] {
+            args.set(id, "テスト {literal}");
+        }
+        for id in ["count", "level"] {
+            args.set(id, 2);
+        }
+        for ((locale, _), (_, source)) in LANGUAGES.into_iter().zip(SOURCES) {
+            assert_eq!(keys(source), english, "{locale}");
+            let localizer = Localizer::new(locale);
+            for &id in &english {
+                let bundle = localizer.selected;
+                let value = bundle.get_message(id).unwrap().value().unwrap();
+                let mut errors = Vec::new();
+                assert!(
+                    !bundle
+                        .format_pattern(value, Some(&args), &mut errors)
+                        .trim()
+                        .is_empty()
+                );
+                assert!(errors.is_empty(), "{locale}/{id}: {errors:?}");
             }
         }
     }
-    catalog
+
+    #[test]
+    fn locales_are_independent_and_pluralization_uses_the_count() {
+        let english = Localizer::new("unknown");
+        let spanish = Localizer::new("es-ES");
+        assert_eq!(english.text("settings"), "Settings");
+        assert_ne!(english.text("settings"), spanish.text("settings"));
+        let args = FluentArgs::from_iter([("count", 1)]);
+        assert_eq!(
+            english.format("backup-restored", Some(&args)),
+            "Restored one account."
+        );
+        let args = FluentArgs::from_iter([("count", 2)]);
+        let output = english.format("backup-restored", Some(&args));
+        assert!(output.contains('2') && output.ends_with("accounts."));
+        let args = FluentArgs::from_iter([("name", "{literal}")]);
+        assert!(
+            spanish
+                .format("manage-account", Some(&args))
+                .contains("{literal}")
+        );
+    }
 }

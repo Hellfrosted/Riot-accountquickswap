@@ -26,8 +26,7 @@ use rune::{
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    env, fs,
-    io::{self, Read},
+    env, fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -47,13 +46,37 @@ struct Editor {
     profile: Profile,
     name: TextEdit,
     description: TextEdit,
+    gallery: assets::Gallery,
+    preset_preview: Option<Image>,
+    artwork_audition: Option<(Image, String)>,
     upload: Option<Upload>,
 }
 
 struct Upload {
     bytes: Vec<u8>,
     extension: String,
+    source: PathBuf,
     preview: Image,
+}
+
+enum Status {
+    Raw(String),
+    Localized(&'static str, fluent_bundle::FluentArgs<'static>),
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self::Raw(String::new())
+    }
+}
+
+impl Status {
+    fn text(&self, locale: language::Localizer) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Raw(text) => text.as_str().into(),
+            Self::Localized(id, args) => locale.format(id, Some(args)),
+        }
+    }
 }
 
 enum SessionEvent {
@@ -64,7 +87,7 @@ enum SessionEvent {
 enum Outcome {
     Session(Option<String>),
     Message(String),
-    BackupRestored(usize),
+    BackupCompleted(BackupAction, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -115,6 +138,10 @@ impl Editor {
             existing,
             name: TextEdit::new(name),
             description: TextEdit::new(&profile.description),
+            gallery: assets::Gallery::for_preset(&profile.custom_background_image)
+                .unwrap_or_default(),
+            preset_preview: None,
+            artwork_audition: None,
             upload: None,
             profile,
         }
@@ -135,8 +162,10 @@ struct Desktop {
     wallpaper_results: Option<mpsc::Receiver<(String, Image)>>,
     thumbnails: Vec<Image>,
     thumbnails_ready: bool,
+    two_xko_artwork: Vec<assets::Artwork>,
+    two_xko_results: Option<mpsc::Receiver<io::Result<Vec<assets::Artwork>>>>,
     audio: Audio,
-    status: String,
+    status: Status,
     dimensions: Option<(f32, f32)>,
     save_geometry_at: Option<f64>,
     waker: Option<Waker>,
@@ -177,14 +206,17 @@ impl Desktop {
             Ok(store) => (
                 Some(store),
                 if preview {
-                    "Preview mode · sample accounts".into()
+                    Status::Raw("Preview mode · sample accounts".into())
                 } else {
-                    String::new()
+                    Status::default()
                 },
             ),
             Err(error) => {
                 diagnostic("open data", Some(error.kind()));
-                (None, format!("Could not open Riot Switcher data. {error}"))
+                (
+                    None,
+                    Status::Raw(format!("Could not open Riot Switcher data. {error}")),
+                )
             }
         };
         Self {
@@ -201,6 +233,8 @@ impl Desktop {
             wallpaper_results: None,
             thumbnails: Vec::new(),
             thumbnails_ready: false,
+            two_xko_artwork: Vec::new(),
+            two_xko_results: None,
             audio: Audio::default(),
             status,
             dimensions: None,
@@ -239,7 +273,7 @@ impl Desktop {
 
     fn preview_blocks(&mut self) -> bool {
         if self.preview {
-            self.status = "This action is disabled in preview mode.".into();
+            self.status = Status::Raw("This action is disabled in preview mode.".into());
         }
         self.preview
     }
@@ -287,23 +321,17 @@ impl Desktop {
         let mut seen = std::collections::HashSet::new();
         for profile in store.profiles() {
             let path = &profile.custom_background_image;
-            if !seen.insert(path) {
+            if path.is_empty() || !seen.insert(path) {
                 continue;
             }
             let image = old.remove(path).or_else(|| assets.preset_background(path));
             if let Some(image) = image {
                 self.wallpapers.insert(path.clone(), image);
-            } else if path.is_empty() {
-                self.wallpapers
-                    .insert(path.clone(), assets.default_background.clone());
             } else if startup && !assets.headless {
                 pending.push(path.clone());
-            } else {
-                let image = Assets::local_background(&assets.cache, store.root(), path)
-                    .unwrap_or_else(|| assets.default_background.clone());
-                if assets.headless {
-                    let _ = image.wait();
-                }
+            } else if let Some(image) = Assets::local_background(&assets.cache, store.root(), path)
+                && (!assets.headless || image.wait().is_ok())
+            {
                 self.wallpapers.insert(path.clone(), image);
             }
         }
@@ -314,15 +342,14 @@ impl Desktop {
             self.wallpaper_results = Some(receive);
             let root = store.root().to_owned();
             let cache = assets.cache.clone();
-            let fallback = assets.default_background.clone();
             thread::spawn(move || {
                 for path in pending {
-                    let image = Assets::local_background(&cache, &root, &path)
-                        .unwrap_or_else(|| fallback.clone());
-                    if send.send((path, image)).is_err() {
-                        return;
+                    if let Some(image) = Assets::local_background(&cache, &root, &path) {
+                        if send.send((path, image)).is_err() {
+                            return;
+                        }
+                        waker();
                     }
-                    waker();
                 }
             });
         }
@@ -344,6 +371,10 @@ impl Desktop {
             .map_or(&Value::Null, |store| store.config(key))
     }
 
+    fn localizer(&self) -> language::Localizer {
+        language::Localizer::new(self.config("SelectedLanguage").as_str().unwrap_or("en_US"))
+    }
+
     fn set_config(&mut self, key: &str, value: Value) {
         if let Some(store) = &mut self.store
             && let Err(error) = store.set_config(key, value)
@@ -359,7 +390,7 @@ impl Desktop {
     }
 
     fn error(&mut self, error: impl std::fmt::Display) {
-        self.status = error.to_string();
+        self.status = Status::Raw(error.to_string());
         self.play(Cue::Error);
     }
 
@@ -378,6 +409,8 @@ impl Desktop {
     fn leave_editor(&mut self, page: Page) {
         if self.page == Page::Editor {
             self.editor.upload = None;
+            self.editor.preset_preview = None;
+            self.editor.artwork_audition = None;
         }
         self.page = page;
     }
@@ -386,12 +419,57 @@ impl Desktop {
         if self.store.is_none() {
             return;
         }
-        let profile = existing
+        let mut profile = existing
             .and_then(|index| self.profiles().get(index).cloned())
             .unwrap_or_else(Profile::empty);
+        // Resolve legacy inheritance when editing. New accounts always start on LIVE.
+        profile.use_pbe = Some(
+            profile.is_pbe(existing.is_some() && self.config("UsePbe").as_bool().unwrap_or(false)),
+        );
         self.editor = Editor::new(existing, profile);
         self.prepare_gallery();
         self.page = Page::Editor;
+    }
+
+    fn select_background(&mut self, path: &str) {
+        self.editor.artwork_audition = None;
+        self.editor.profile.custom_background_image = path.into();
+        self.editor.preset_preview = self
+            .assets
+            .as_ref()
+            .and_then(|assets| assets.preset_background(path));
+        self.editor.upload = None;
+        self.play(Cue::Click);
+    }
+
+    fn load_2xko_artwork(&mut self) {
+        self.two_xko_artwork.clear();
+        self.two_xko_results = None;
+        let Some(folder) = self
+            .config("TwoXkoArtworkFolder")
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+        else {
+            return;
+        };
+        let (Some(assets), Some(waker)) = (&self.assets, self.waker.clone()) else {
+            return;
+        };
+        let cache = assets.cache.clone();
+        if assets.headless {
+            match assets::folder_artwork(&cache, &folder) {
+                Ok(artwork) => self.two_xko_artwork = artwork,
+                Err(error) => self.error(error),
+            }
+        } else {
+            let (send, receive) = mpsc::channel();
+            self.two_xko_results = Some(receive);
+            thread::spawn(move || {
+                let _ = send.send(assets::folder_artwork(&cache, &folder));
+                waker();
+            });
+        }
     }
 
     fn save_editor(&mut self) {
@@ -419,7 +497,7 @@ impl Desktop {
             Ok(()) => {
                 self.refresh_wallpapers();
                 self.leave_editor(Page::Accounts);
-                self.status.clear();
+                self.status = Status::default();
                 self.play(Cue::Confirm);
             }
             Err(error) => {
@@ -437,26 +515,13 @@ impl Desktop {
         let Some(assets) = &self.assets else {
             return Ok(());
         };
-        let extension = path
-            .extension()
-            .and_then(|name| name.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg") {
-            return Err("Choose a PNG, JPEG, WebP or SVG image.".into());
-        }
-        const MAX_IMAGE: u64 = 16 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        fs::File::open(path)?
-            .take(MAX_IMAGE + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_IMAGE {
-            return Err("Choose an image smaller than 16 MiB.".into());
-        }
+        let (bytes, extension) = assets::read_artwork(path)?;
         let preview = assets.decode_upload(&bytes)?;
+        self.editor.artwork_audition = None;
         self.editor.upload = Some(Upload {
             bytes,
             extension,
+            source: path.to_owned(),
             preview,
         });
         Ok(())
@@ -474,7 +539,7 @@ impl Desktop {
         self.refresh_wallpapers();
         match result {
             Ok(()) => {
-                self.status.clear();
+                self.status = Status::default();
                 self.play(Cue::Confirm);
             }
             Err(error) => self.error(error),
@@ -554,6 +619,22 @@ impl Desktop {
         {
             self.thumbnails_ready = true;
             changed |= self.page == Page::Editor;
+        }
+        if let Some(result) =
+            self.two_xko_results
+                .as_ref()
+                .and_then(|results| match results.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(mpsc::TryRecvError::Disconnected) => Some(Ok(Vec::new())),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                })
+        {
+            self.two_xko_results = None;
+            match result {
+                Ok(artwork) => self.two_xko_artwork = artwork,
+                Err(error) => self.error(error),
+            }
+            changed = true;
         }
         if let Some(results) = &self.wallpaper_results {
             for (path, image) in results.try_iter() {
@@ -698,11 +779,12 @@ impl Desktop {
             BackupAction::Export => {
                 progress("Packing and encrypting account files…");
                 backup::export(store, &path, &password)
-                    .map(|count| Outcome::Message(format!("Backup exported · {count} accounts")))
+                    .map(|count| Outcome::BackupCompleted(action, count))
             }
             BackupAction::Restore => {
                 progress("Verifying and restoring account files…");
-                backup::import(store, &path, &password).map(Outcome::BackupRestored)
+                backup::import(store, &path, &password)
+                    .map(|count| Outcome::BackupCompleted(action, count))
             }
         });
     }
@@ -737,7 +819,7 @@ impl Desktop {
             let _ = sender.send(SessionEvent::Finished(Box::new(store), result));
             waker();
         });
-        self.status = status.into();
+        self.status = Status::Raw(status.into());
         self.selected = None;
         self.operation = Some(Operation {
             events,
@@ -751,7 +833,7 @@ impl Desktop {
         while let Some(operation) = &self.operation {
             match operation.events.try_recv() {
                 Ok(SessionEvent::Progress(message)) => {
-                    self.status = message.into();
+                    self.status = Status::Raw(message.into());
                     changed = true;
                 }
                 Ok(SessionEvent::Finished(mut store, result)) => {
@@ -760,30 +842,45 @@ impl Desktop {
                         Ok(Outcome::Session(owner)) => {
                             self.trusted_owner = owner;
                             self.status = match &self.trusted_owner {
-                                Some(owner) => format!("Riot Client started · {owner}"),
-                                None => "Riot Client stopped".into(),
+                                Some(owner) => Status::Localized(
+                                    "session-started",
+                                    fluent_bundle::FluentArgs::from_iter([("name", owner.clone())]),
+                                ),
+                                None => Status::Localized(
+                                    "session-stopped",
+                                    fluent_bundle::FluentArgs::new(),
+                                ),
                             };
                             if let Some(owner) = &self.trusted_owner
                                 && let Err(error) = store.mark_opened(owner)
                             {
-                                self.status = format!(
+                                self.status = Status::Raw(format!(
                                     "{} · Could not save profile metadata. {error}",
-                                    self.status
-                                );
+                                    self.status.text(self.localizer())
+                                ));
                             }
                             self.store = Some(*store);
                             self.start_watch();
                         }
                         Ok(Outcome::Message(message)) => {
                             self.store = Some(*store);
-                            self.status = message;
+                            self.status = Status::Raw(message);
                             self.play(Cue::Confirm);
                         }
-                        Ok(Outcome::BackupRestored(count)) => {
+                        Ok(Outcome::BackupCompleted(action, count)) => {
                             self.store = Some(*store);
-                            self.wallpapers.clear();
-                            self.refresh_wallpapers();
-                            self.status = format!("Backup restored · {count} accounts");
+                            let id = match action {
+                                BackupAction::Restore => {
+                                    self.wallpapers.clear();
+                                    self.refresh_wallpapers();
+                                    "backup-restored"
+                                }
+                                BackupAction::Export => "backup-exported",
+                            };
+                            self.status = Status::Localized(
+                                id,
+                                fluent_bundle::FluentArgs::from_iter([("count", count)]),
+                            );
                             self.play(Cue::Confirm);
                         }
                         Err(error) => {
@@ -837,6 +934,8 @@ impl Desktop {
             self.wallpapers.clear();
             self.thumbnails.clear();
             self.thumbnails_ready = false;
+            self.two_xko_artwork.clear();
+            self.two_xko_results = None;
             self.assets = None;
             self.audio = Audio::default();
             CloseResponse::Close
@@ -878,6 +977,17 @@ fn reopening_preview_discards_account_edits() {
 
 #[cfg(test)]
 #[test]
+fn new_accounts_start_live_even_with_legacy_pbe_enabled() {
+    let mut desktop = Desktop::open_mode(true);
+    desktop.set_config("UsePbe", json!(true));
+    desktop.edit(None);
+    assert_eq!(desktop.editor.profile.use_pbe, Some(false));
+    desktop.save_editor();
+    assert_eq!(desktop.profiles().last().unwrap().use_pbe, Some(false));
+}
+
+#[cfg(test)]
+#[test]
 fn recovered_profile_offers_play_until_this_app_launches_it() {
     let mut desktop = Desktop::open_mode(true);
     let profile = desktop.profiles()[0].clone();
@@ -904,9 +1014,15 @@ fn preview_blocks_external_actions() {
     ];
     // Leave the waker unset so a broken preview guard cannot kick off real work.
     for (name, action) in actions {
-        desktop.status.clear();
+        desktop.status = Status::default();
         action(&mut desktop);
-        assert!(desktop.status.contains("disabled in preview"), "{name}");
+        assert!(
+            desktop
+                .status
+                .text(desktop.localizer())
+                .contains("disabled in preview"),
+            "{name}"
+        );
     }
     assert!(desktop.backup_prompt.is_none());
     desktop.set_config("CheckForUpdates", json!(true));
@@ -931,6 +1047,7 @@ fn main() -> io::Result<()> {
     rune::set_app_icon(assets::asset!("icon.ico").to_vec()).map_err(io::Error::other)?;
     let desktop = Desktop::open();
     let preview = desktop.preview;
+    let color_scheme = ui::color_scheme(&desktop);
     let mut spec = AppSpec::new(
         "Riot Switcher",
         desktop.initial_size(),
@@ -951,6 +1068,7 @@ fn main() -> io::Result<()> {
         handled
     });
     let app = App::new(spec)
+        .color_scheme(color_scheme)
         .init(move || desktop)
         // The normal accounts view can render on the CPU. Let Rune start the GPU
         // only when a frame needs it rather than warming it in the background.

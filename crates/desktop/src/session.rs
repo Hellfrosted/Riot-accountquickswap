@@ -207,7 +207,7 @@ fn change_with(
     loop {
         match stage {
             Stage::StopProcesses => {
-                progress("Closing Riot games and client…");
+                progress("Closing games and clients…");
                 (client.stop)()?;
                 presence
                     .lock()

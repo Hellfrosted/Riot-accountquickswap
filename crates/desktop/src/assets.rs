@@ -1,5 +1,10 @@
 use rune::{Image, ImageCache, Waker};
-use std::{fs, path::Path, sync::Arc};
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::store::Store;
 
@@ -111,6 +116,136 @@ pub const PRESETS: &[(&str, &[u8])] = presets![
     "tft-runeterra-reforged.webp",
 ];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Gallery {
+    #[default]
+    League,
+    Valorant,
+    Tft,
+    TwoXko,
+    LeagueArchive,
+}
+
+impl Gallery {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::League,
+        Self::Valorant,
+        Self::Tft,
+        Self::TwoXko,
+        Self::LeagueArchive,
+    ];
+
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::League => "league-of-legends",
+            Self::Valorant => "valorant",
+            Self::Tft => "teamfight-tactics",
+            Self::TwoXko => "game-2xko",
+            Self::LeagueArchive => "league-archive",
+        }
+    }
+
+    pub(crate) fn for_preset(path: &str) -> Option<Self> {
+        let name = path.strip_prefix("preset/")?.strip_suffix(".webp")?;
+        match name.split('-').next()? {
+            "valorant" => Some(Self::Valorant),
+            "tft" => Some(Self::Tft),
+            "league" if name != "league-ekko" => Some(Self::League),
+            _ => Some(Self::LeagueArchive),
+        }
+    }
+}
+
+pub(crate) fn preset_title(path: &str) -> String {
+    let name = path.trim_start_matches("preset/").trim_end_matches(".webp");
+    let (_, name) = name.split_once('-').unwrap_or(("", name));
+    match name {
+        "episode-8-act-i" => "Episode 8: Act I".into(),
+        "ko-coliseum" => "K.O. Coliseum".into(),
+        "magic-n-mayhem" => "Magic n’ Mayhem".into(),
+        _ => name
+            .split('-')
+            .map(|word| {
+                let mut letters = word.chars();
+                letters.next().map_or_else(String::new, |first| {
+                    format!(
+                        "{}{rest}",
+                        first.to_ascii_uppercase(),
+                        rest = letters.as_str()
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn featured_galleries_are_balanced_and_all_presets_are_browsable() {
+    let mut counts = [0; Gallery::ALL.len()];
+    for (path, _) in PRESETS {
+        let index = Gallery::ALL
+            .iter()
+            .position(|&gallery| Some(gallery) == Gallery::for_preset(path))
+            .expect("every shipped preset belongs to a gallery");
+        counts[index] += 1;
+    }
+    assert_eq!(&counts[..3], &[16; 3]);
+}
+
+pub(crate) fn read_artwork(path: &Path) -> io::Result<(Vec<u8>, String)> {
+    let extension = path
+        .extension()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp" | "svg") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Choose a PNG, JPEG, WebP or SVG image.",
+        ));
+    }
+    const MAX_IMAGE: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMAGE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Choose an image smaller than 16 MiB.",
+        ));
+    }
+    Ok((bytes, extension))
+}
+
+pub(crate) struct Artwork {
+    pub path: PathBuf,
+    pub name: String,
+    pub image: Image,
+}
+
+pub(crate) fn folder_artwork(cache: &ImageCache, folder: &Path) -> io::Result<Vec<Artwork>> {
+    let mut files = fs::read_dir(folder)?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .collect::<Vec<_>>();
+    files.sort_unstable();
+    Ok(files
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            let (bytes, _) = read_artwork(&path).ok()?;
+            let image = cache.load_scaled(bytes, 224.0, 1.5);
+            image.wait().ok()?;
+            Some(Artwork { path, name, image })
+        })
+        .take(16)
+        .collect())
+}
+
 pub struct Assets {
     pub cache: Arc<ImageCache>,
     pub headless: bool,
@@ -173,7 +308,7 @@ impl Assets {
     pub fn thumbnails(&self) -> Vec<Image> {
         let images: Vec<_> = PRESETS
             .iter()
-            .map(|(_, bytes)| self.cache.load_scaled(*bytes, 124.0, 1.5))
+            .map(|(_, bytes)| self.cache.load_scaled(*bytes, 224.0, 1.5))
             .collect();
         for image in &images {
             self.wait_for_fixture(image);

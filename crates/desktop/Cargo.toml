@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc", "zeroize"] }
+fluent-bundle = "0.16.0"
 getrandom = "0.4"
 hmac = "0.12"
 httparse = "1"
