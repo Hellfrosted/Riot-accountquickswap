@@ -5,6 +5,7 @@ mod assets;
 mod audio;
 mod backup;
 mod file_change;
+mod game_settings;
 mod language;
 mod lcu;
 mod maintenance;
@@ -15,7 +16,6 @@ mod session;
 mod storage_tests;
 mod store;
 mod ui;
-mod video;
 
 use assets::Assets;
 use audio::{Audio, Cue};

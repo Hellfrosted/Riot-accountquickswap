@@ -226,8 +226,21 @@ impl Store {
                     .flatten()
             })
             .collect();
-        let old_source =
-            crate::preferences::source_profile(self).map(|profile| profile.profile_name.clone());
+        use crate::{
+            game_settings::Target,
+            preferences::{LEAGUE_SOURCE, RIOT_SOURCE, source_profile},
+        };
+        let old_sources = [
+            LEAGUE_SOURCE,
+            RIOT_SOURCE,
+            Target::Tft.source_key(),
+            Target::ValorantHost.source_key(),
+        ]
+        .into_iter()
+        .filter_map(|key| {
+            source_profile(self, key).map(|profile| (key, profile.profile_name.clone()))
+        })
+        .collect::<Vec<_>>();
         let mut directories = Vec::new();
         let mut images = std::collections::HashMap::new();
         let mut database = candidate.database.clone();
@@ -284,20 +297,23 @@ impl Store {
         for path in old_backgrounds {
             let _ = fs::remove_file(path);
         }
-        if let Some(old_source) = old_source {
-            let source = self
-                .profiles()
-                .iter()
-                .find(|profile| profile.profile_name == old_source)
-                .map(|profile| profile.directory_name.clone())
-                .unwrap_or_default();
-            if let Err(error) =
-                self.set_config("SharedSettingsSourceDirectory", Value::String(source))
-            {
-                return Err(io::Error::other(format!(
-                    "Backup restored. The League settings source could not be updated. {error}"
-                )));
+        if !old_sources.is_empty() {
+            let mut config = self.config.clone();
+            for (key, name) in old_sources {
+                let source = self
+                    .profiles()
+                    .iter()
+                    .find(|profile| profile.profile_name == name)
+                    .map(|profile| profile.directory_name.clone())
+                    .unwrap_or_default();
+                config.insert(key.to_owned(), Value::String(source));
             }
+            write_json(&self.config_file, &config).map_err(|error| {
+                io::Error::other(format!(
+                    "Backup restored. Settings sources could not be updated. {error}"
+                ))
+            })?;
+            self.config = config;
         }
         Ok(self.profiles().len())
     }

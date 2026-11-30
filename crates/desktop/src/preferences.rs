@@ -2,7 +2,6 @@ use crate::{
     file_change::{FileChange, apply_changes, exists_as},
     session,
     store::{Profile, Store, read_json, write_json},
-    video::sync_enabled,
 };
 use riot_storage::contained_path;
 use riot_verified_core::settings::{LeagueRole, league_role};
@@ -14,15 +13,33 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const LEAGUE_FILES: [(&str, bool); 5] = [
+const SHARED_LEAGUE_FILES: [(&str, bool); 3] = [
     ("game.cfg", false),
     ("PersistedSettings.json", false),
     ("input.ini", false),
-    ("ItemSets.json", false),
-    ("Champions", true),
 ];
+const PERSONAL_LEAGUE_FILES: [(&str, bool); 2] = [("ItemSets.json", false), ("Champions", true)];
 const SHARED_DIR: &str = "shared_game_settings";
-const SHARED_RIOT_DIR: &str = "shared_riot_client_settings";
+pub const LEAGUE_SOURCE: &str = "SharedSettingsSourceDirectory";
+pub const RIOT_SOURCE: &str = "RiotSettingsSourceDirectory";
+
+pub fn sync_enabled(store: &Store, key: &str) -> bool {
+    let enabled = |key| store.config(key).as_bool().unwrap_or(false);
+    let master = store
+        .config("SyncSettingsEnabled")
+        .as_bool()
+        .unwrap_or_else(|| {
+            [
+                "SyncGameSettings",
+                "SyncRiotClientSettings",
+                "SyncTftSettings",
+                "SyncValorantSettings",
+            ]
+            .into_iter()
+            .any(enabled)
+        });
+    master && enabled(key)
+}
 
 pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
     let channel = if pbe { "pbe" } else { "live" };
@@ -97,20 +114,25 @@ pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
         .find(|path| expected(path))
 }
 
-pub fn source_profile(store: &Store) -> Option<&Profile> {
-    let directory = store
-        .config("SharedSettingsSourceDirectory")
-        .as_str()
-        .filter(|value| !value.is_empty());
-    let name = store.config("SharedSettingsSourceProfile").as_str();
-    store.profiles().iter().find(|profile| match directory {
-        Some(directory) => profile.directory_name == directory,
-        None => Some(profile.profile_name.as_str()) == name,
-    })
+pub fn source_profile<'a>(store: &'a Store, key: &str) -> Option<&'a Profile> {
+    if let Some(directory) = store.config(key).as_str() {
+        return store
+            .profiles()
+            .iter()
+            .find(|profile| profile.directory_name == directory);
+    }
+    if key == LEAGUE_SOURCE {
+        let name = store.config("SharedSettingsSourceProfile").as_str()?;
+        return store
+            .profiles()
+            .iter()
+            .find(|profile| profile.profile_name == name);
+    }
+    None
 }
 
 fn league_rules<'a>(store: &'a Store, profile: &Profile) -> (LeagueRole, Option<&'a Profile>) {
-    let source = source_profile(store);
+    let source = source_profile(store, LEAGUE_SOURCE);
     let role = league_role(
         sync_enabled(store, "SyncGameSettings"),
         source.is_some(),
@@ -136,7 +158,7 @@ fn valid_league_config(path: &Path) -> io::Result<bool> {
 // This adapter is built on Windows, where this operation clears the file attribute.
 #[allow(clippy::permissions_set_readonly_false)]
 fn unlock_existing(dir: &Path) -> io::Result<()> {
-    for (name, directory) in LEAGUE_FILES {
+    for (name, directory) in SHARED_LEAGUE_FILES.into_iter().chain(PERSONAL_LEAGUE_FILES) {
         let path = contained_path(dir, name, false)?;
         if exists_as(&path, directory)? {
             let mut permissions = fs::metadata(&path)?.permissions();
@@ -149,9 +171,13 @@ fn unlock_existing(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn stage_league(source: &Path, destination: &Path) -> io::Result<Vec<FileChange>> {
+fn stage_league(
+    source: &Path,
+    destination: &Path,
+    files: &[(&str, bool)],
+) -> io::Result<Vec<FileChange>> {
     let mut changes = Vec::new();
-    for (name, directory) in LEAGUE_FILES {
+    for &(name, directory) in files {
         let source = contained_path(source, name, false)?;
         let destination = contained_path(destination, name, false)?;
         if exists_as(&source, directory)?
@@ -163,7 +189,7 @@ fn stage_league(source: &Path, destination: &Path) -> io::Result<Vec<FileChange>
     Ok(changes)
 }
 
-fn verify_master(master: &Path) -> io::Result<bool> {
+fn verify_master(master: &Path, source: &Profile) -> io::Result<bool> {
     if !valid_league_config(master)? {
         return Ok(false);
     }
@@ -171,16 +197,15 @@ fn verify_master(master: &Path) -> io::Result<bool> {
     else {
         return Ok(false);
     };
-    if metadata["schema_version"].as_f64() != Some(2.0) {
+    if metadata["schema_version"].as_f64() != Some(2.0)
+        || metadata["source_directory"].as_str() != Some(source.directory_name.as_str())
+    {
         return Ok(false);
     }
     let Some(hashes) = metadata["file_hashes"].as_object() else {
         return Ok(false);
     };
-    for (name, directory) in LEAGUE_FILES {
-        if directory {
-            continue;
-        }
+    for (name, _) in SHARED_LEAGUE_FILES {
         let path = contained_path(master, name, false)?;
         if path.is_file() {
             let actual = format!("{:x}", Sha256::digest(fs::read(path)?));
@@ -203,16 +228,24 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
         return Ok(());
     }
     let profile_dir = store.profile_directory(&profile.directory_name)?;
-    let mut changes = stage_league(&config, &profile_dir)?;
+    let mut changes = stage_league(&config, &profile_dir, &SHARED_LEAGUE_FILES)?;
+    if matches!(role, LeagueRole::Personal) {
+        changes.extend(stage_league(&config, &profile_dir, &PERSONAL_LEAGUE_FILES)?);
+    }
     if matches!(role, LeagueRole::Source) {
         let master = contained_path(store.root(), SHARED_DIR, false)?;
-        let metadata = read_json::<Value>(&master.join("metadata.json"))?.unwrap_or_default();
+        let metadata = read_json::<Value>(&contained_path(&master, "metadata.json", false)?)?
+            .unwrap_or_default();
         let staging = tempfile::tempdir_in(store.root())?;
-        apply_changes(&mut stage_league(&config, staging.path())?)?;
+        apply_changes(&mut stage_league(
+            &config,
+            staging.path(),
+            &SHARED_LEAGUE_FILES,
+        )?)?;
         let mut hashes = serde_json::Map::new();
         let mut sizes = serde_json::Map::new();
         let mut files = Vec::new();
-        for (name, directory) in LEAGUE_FILES {
+        for (name, directory) in SHARED_LEAGUE_FILES {
             let path = contained_path(staging.path(), name, false)?;
             if !exists_as(&path, directory)? {
                 continue;
@@ -244,13 +277,12 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
 
 pub fn deploy_league(store: &Store, league: &Path, profile: &Profile) -> io::Result<()> {
     let config = contained_path(league, "Config", false)?;
-    unlock_existing(&config)?;
     let (role, source) = league_rules(store, profile);
-    let from = match (role, source) {
+    let from = match (&role, source) {
         (LeagueRole::Personal, _) => store.profile_directory(&profile.directory_name)?,
         (LeagueRole::Source | LeagueRole::Follower, Some(source)) => {
             let master = contained_path(store.root(), SHARED_DIR, false)?;
-            if verify_master(&master)? {
+            if verify_master(&master, source)? {
                 master
             } else {
                 store.profile_directory(&source.directory_name)?
@@ -259,42 +291,159 @@ pub fn deploy_league(store: &Store, league: &Path, profile: &Profile) -> io::Res
         _ => return Ok(()),
     };
     if valid_league_config(&from)? {
-        apply_changes(&mut stage_league(&from, &config)?)?;
+        unlock_existing(&config)?;
+        let mut changes = stage_league(&from, &config, &SHARED_LEAGUE_FILES)?;
+        if matches!(role, LeagueRole::Personal) {
+            changes.extend(stage_league(&from, &config, &PERSONAL_LEAGUE_FILES)?);
+        }
+        apply_changes(&mut changes)?;
     }
     Ok(())
 }
 
-pub fn riot_preferences(
-    store: &Store,
-    local: &Path,
-    install: &Path,
-    deploy: bool,
-) -> io::Result<()> {
+// RiotClientSettings.yaml also contains account and telemetry state. Only merge
+// the two locale scalars in Riot's emitted block format, never the whole file.
+fn riot_locale<'a>(yaml: &'a str, group: &str) -> Option<(usize, &'a str)> {
+    let mut install = false;
+    let mut inside = false;
+    let mut result = None;
+    let mut offset = 0;
+    for line in yaml.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let line = line.trim_end();
+        if line.is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            install = line.trim_start_matches('\u{feff}') == "install:";
+            inside = false;
+        } else if indent <= 4 {
+            inside = install && indent == 4 && line[4..].strip_suffix(':') == Some(group);
+        } else if inside
+            && indent == 8
+            && let Some(tail) = line.strip_prefix("        locale:")
+        {
+            let value = tail.trim_start_matches(' ');
+            let code = value.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
+            if result.is_some()
+                || code.len() != 5
+                || code[2] != b'_'
+                || !code[..2].iter().all(u8::is_ascii_lowercase)
+                || !code[3..].iter().all(u8::is_ascii_uppercase)
+            {
+                return None;
+            }
+            result = Some((start + line.len() - value.len(), value));
+        }
+    }
+    result
+}
+
+pub fn deploy_riot(store: &Store, local: &Path, next: &Profile) -> io::Result<()> {
     if !sync_enabled(store, "SyncRiotClientSettings") {
         return Ok(());
     }
-    let master = contained_path(store.root(), SHARED_RIOT_DIR, false)?;
-    let mut changes = Vec::new();
-    for (name, root, relative) in [
-        (
-            "RiotClientSettings.yaml",
-            local,
-            "Riot Games/Riot Client/Config/RiotClientSettings.yaml",
-        ),
-        (
-            "client.settings.yaml",
-            install,
-            "Config/client.settings.yaml",
-        ),
-    ] {
-        let live = contained_path(root, relative, true)?;
-        let saved = contained_path(&master, name, false)?;
-        let (source, dest) = if deploy { (saved, live) } else { (live, saved) };
-        if exists_as(&source, false)?
-            && let Some(change) = FileChange::stage(&source, dest, true, false)?
+    let Some(source) = source_profile(store, RIOT_SOURCE)
+        .filter(|source| source.directory_name != next.directory_name)
+    else {
+        return Ok(());
+    };
+    let saved = contained_path(
+        &store.profile_directory(&source.directory_name)?,
+        "RiotClientSettings.yaml",
+        false,
+    )?;
+    let live = contained_path(
+        local,
+        "Riot Games/Riot Client/Config/RiotClientSettings.yaml",
+        true,
+    )?;
+    let (Some(source), Some(original)) = (
+        crate::game_settings::read_settings(&saved)?,
+        crate::game_settings::read_settings(&live)?,
+    ) else {
+        return Ok(());
+    };
+    if let Some(updated) = merge_riot_locale(&original, &source) {
+        crate::game_settings::write_settings(&live, &updated, || Ok(true))?;
+    }
+    Ok(())
+}
+
+fn merge_riot_locale(original: &str, source: &str) -> Option<String> {
+    let mut updates = Vec::new();
+    for group in ["globals", "localization"] {
+        if let Some((start, value)) = riot_locale(original, group)
+            && let Some((_, replacement)) = riot_locale(source, group)
+            && value != replacement
         {
-            changes.push(change);
+            updates.push((start, value.len(), replacement));
         }
     }
-    apply_changes(&mut changes)
+    if updates.is_empty() {
+        return None;
+    }
+    updates.sort_unstable_by_key(|update| update.0);
+    let mut updated = original.to_owned();
+    for (start, len, value) in updates.into_iter().rev() {
+        updated.replace_range(start..start + len, value);
+    }
+    Some(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riot_language_sync_does_not_copy_other_yaml() {
+        let original = "install:\r\n    globals:\r\n        locale: \"en_US\"\r\n        region: NA\r\n    localization:\r\n        locale: \"en_US\"\r\n    auth:\r\n        locale: \"en_US\"\r\n";
+        let source = "install:\n    globals:\n        locale: \"vi_VN\"\n        region: VN\n    localization:\n        locale: \"vi_VN\"\n";
+        assert_eq!(
+            merge_riot_locale(original, source),
+            Some(original.replacen("en_US", "vi_VN", 2))
+        );
+        assert!(
+            merge_riot_locale(original, &source.replace("vi_VN", "x\nother: injected")).is_none()
+        );
+    }
+
+    #[test]
+    fn changing_league_source_cannot_deploy_the_old_shared_snapshot() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut store = Store::open(root.path().join("store"))?;
+        for name in ["Old", "New"] {
+            let mut profile = Profile::empty();
+            profile.profile_name = name.into();
+            store.save_profile(None, profile)?;
+        }
+        let old = store.profiles()[0].clone();
+        let new = store.profiles()[1].clone();
+        let league = root.path().join("league");
+        let config = league.join("Config");
+        fs::create_dir_all(&config)?;
+        fs::write(config.join("game.cfg"), "old source")?;
+        fs::write(config.join("ItemSets.json"), "personal item sets")?;
+        store.set_config("SyncGameSettings", json!(true))?;
+        store.set_config(LEAGUE_SOURCE, json!(old.directory_name))?;
+        capture_league(&store, &league, &old)?;
+        assert!(!store.root().join(SHARED_DIR).join("ItemSets.json").exists());
+        fs::write(
+            store
+                .profile_directory(&new.directory_name)?
+                .join("game.cfg"),
+            "new source",
+        )?;
+        fs::write(config.join("ItemSets.json"), "target item sets")?;
+        store.set_config(LEAGUE_SOURCE, json!(new.directory_name))?;
+        deploy_league(&store, &league, &old)?;
+        assert_eq!(fs::read_to_string(config.join("game.cfg"))?, "new source");
+        assert_eq!(
+            fs::read_to_string(config.join("ItemSets.json"))?,
+            "target item sets"
+        );
+        Ok(())
+    }
 }

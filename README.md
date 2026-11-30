@@ -53,15 +53,25 @@ login sessions remain per profile.
 
 ## Settings sync
 
-In **Settings → Shared settings**, turn on **Sync settings**, then choose what to share across accounts:
+In **Settings → Shared settings**, turn on **Sync settings**, then enable each
+game you want to share and pick its source account. The games can use different
+sources. Launch a source profile through Riot Switcher, set its preferences, and
+close the game normally before switching accounts. If a source has no saved
+settings yet, there's nothing to apply. Old TFT and VALORANT snapshots aren't
+reused because they didn't record a source account.
 
-- **Riot Client:** client preferences such as language, volume and UI.
-- **League of Legends:** hotkeys, video and audio from the selected source profile.
-- **TFT:** video settings from the standalone Windows client.
-- **VALORANT:** video settings from the Windows machine-level config only. Account-specific settings, crosshairs and keybinds are not copied.
+- **League of Legends:** local gameplay, hotkeys, audio and display settings.
+  The source profile uses its configured Live or PBE install. Item sets and the
+  champion data directory aren't shared.
+- **Standalone TFT:** local mixer volumes and display settings. This is separate
+  from settings for TFT played through League.
+- **VALORANT:** audio quality and display settings already present in the local
+  machine config. Crosshairs, keybinds and other account-scoped settings aren't copied.
+- **Riot Client:** language, without copying the whole client settings file.
 
-TFT and VALORANT sync skips unavailable files and running games. Login sessions
-and tokens are never shared.
+TFT and VALORANT use machine-local settings files; Riot Switcher does not
+identify or manage their account-specific config. Sync skips missing settings and
+running standalone games. It does not copy videos, recordings, sessions or tokens.
 
 ## Close to tray and updates
 

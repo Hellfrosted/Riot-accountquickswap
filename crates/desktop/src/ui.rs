@@ -503,25 +503,28 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             })
         }),
     );
+    let background = s.editor.profile.custom_background_image.as_str();
+    let default_selected = s.editor.upload.is_none() && background.is_empty();
     let pictures =
         row().w_full().flex_wrap().gap(8.0).children(
             assets::PRESETS.iter().zip(&s.thumbnails).enumerate().map(
                 |(index, ((path, _), image))| {
                     let title = format!("Background {}", index + 1);
                     let path = *path;
+                    let selected = s.editor.upload.is_none() && background == path;
                     button(title.clone(), &title, t)
-                        .size(108.0, 58.0)
-                        .padding(0.0)
+                        .checked(selected)
+                        .size(116.0, 66.0)
+                        .padding(3.0)
                         .border(
-                            2.0,
-                            if s.editor.upload.is_none()
-                                && s.editor.profile.custom_background_image == path
-                            {
+                            3.0,
+                            if selected {
                                 t.accent
                             } else {
-                                t.edge
+                                Color::TRANSPARENT
                             },
                         )
+                        .hover_border(if selected { t.accent } else { t.edge })
                         .child(picture(image, SurfaceFit::Fill).w_full().h_full())
                         .on_press(move |s: &mut Desktop| {
                             s.editor.profile.custom_background_image = path.into();
@@ -532,7 +535,7 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             ),
         );
     let details = col()
-        .w(344.0 + (t.scale - 1.0) * 54.0)
+        .w_full()
         .padding(12.0)
         .gap(6.0)
         .fill(t.panel)
@@ -577,20 +580,15 @@ fn editor(s: &Desktop, t: &Theme) -> El {
         )
         .child(
             row()
+                .w_full()
                 .gap(8.0)
                 .flex_wrap()
                 .items_center()
-                .child(choice(
-                    "Default image",
-                    s.editor.upload.is_none()
-                        && s.editor.profile.custom_background_image.is_empty(),
-                    t,
-                    |s| {
-                        s.editor.profile.custom_background_image.clear();
-                        s.editor.upload = None;
-                        s.play(Cue::Click);
-                    },
-                ))
+                .child(choice("Default image", default_selected, t, |s| {
+                    s.editor.profile.custom_background_image.clear();
+                    s.editor.upload = None;
+                    s.play(Cue::Click);
+                }))
                 .child(
                     button("upload-background", "Upload image", t)
                         .child(t.label("Upload image", 15.0, t.foreground))
@@ -612,21 +610,36 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                                 },
                             );
                         }),
-                ),
+                )
+                .children(s.editor.upload.as_ref().map(|upload| {
+                    el().size(116.0, 48.0)
+                        .padding(3.0)
+                        .border(3.0, t.accent)
+                        .child(picture(&upload.preview, SurfaceFit::Fill).w_full().h_full())
+                })),
         )
-        .child(pictures);
-    let art = art.children(
-        s.editor
-            .upload
-            .as_ref()
-            .map(|upload| picture(&upload.preview, SurfaceFit::Fill).size(230.0, 95.0)),
-    );
+        .child(
+            col()
+                .key("background-gallery")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(10.0)
+                .child(pictures),
+        );
     let content = row()
         .w_full()
-        .max_w(1100.0)
+        .grow(1.0)
+        .min_h(0.0)
         .gap(14.0)
-        .items_start()
-        .child(details)
+        .child(
+            col()
+                .w(344.0 + (t.scale - 1.0) * 54.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(details),
+        )
         .child(art);
     col()
         .key("editor-page")
@@ -643,18 +656,10 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             },
             t,
         ))
-        .child(
-            col()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .scroll_edge_fade(14.0)
-                .child(content),
-        )
+        .child(content)
         .child(
             row()
                 .w_full()
-                .max_w(1100.0)
                 .justify_end()
                 .gap(8.0)
                 .child(action("Cancel", t, |s| {

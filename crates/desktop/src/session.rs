@@ -181,7 +181,6 @@ fn change_with(
     progress: impl Fn(&'static str),
 ) -> io::Result<Option<String>> {
     let saved_owner = store.config(OWNER_KEY).as_str().unwrap_or_default();
-    let unowned = saved_owner.is_empty();
     let previous_profile = trusted_owner
         .as_deref()
         .filter(|name| *name == saved_owner)
@@ -211,9 +210,6 @@ fn change_with(
                     .lock()
                     .map_err(|_| invalid("The presence worker is unavailable."))?
                     .take();
-                if unowned || previous.is_some() {
-                    crate::video::capture(store, &client.local)?;
-                }
             }
             Stage::SavePrevious => {
                 progress("Saving the current session…");
@@ -221,12 +217,12 @@ fn change_with(
                     .as_deref()
                     .ok_or_else(|| invalid("Missing current session folder."))?;
                 client.session_files(directory, false)?;
-                if let Some(profile) = &previous_profile
-                    && let Some(league) = client.league_for(store, profile)
-                {
-                    crate::preferences::capture_league(store, &league, profile)?;
+                if let Some(profile) = &previous_profile {
+                    if let Some(league) = client.league_for(store, profile) {
+                        crate::preferences::capture_league(store, &league, profile)?;
+                    }
+                    crate::game_settings::capture(store, &client.local, profile)?;
                 }
-                crate::preferences::riot_preferences(store, &client.local, &client.install, false)?;
             }
             Stage::ClearOwner => store.set_config(OWNER_KEY, json!(""))?,
             Stage::RestoreNext => {
@@ -235,13 +231,13 @@ fn change_with(
                     .as_deref()
                     .ok_or_else(|| invalid("Missing next session folder."))?;
                 client.session_files(directory, true)?;
-                if let Some(profile) = &next
-                    && let Some(league) = client.league_for(store, profile)
-                {
-                    crate::preferences::deploy_league(store, &league, profile)?;
+                if let Some(profile) = &next {
+                    if let Some(league) = client.league_for(store, profile) {
+                        crate::preferences::deploy_league(store, &league, profile)?;
+                    }
+                    crate::preferences::deploy_riot(store, &client.local, profile)?;
                 }
-                crate::preferences::riot_preferences(store, &client.local, &client.install, true)?;
-                crate::video::deploy(store, &client.local)?;
+                crate::game_settings::deploy(store, &client.local)?;
                 if store.config("AppearOffline").as_bool() == Some(true) {
                     incoming_proxy = Some(crate::presence::Proxy::start()?);
                 }
@@ -286,7 +282,7 @@ pub fn save_running(store: &Store, owner: Option<&str>) -> io::Result<()> {
         if let Some(league) = client.league_for(store, profile) {
             crate::preferences::capture_league(store, &league, profile)?;
         }
-        crate::preferences::riot_preferences(store, &client.local, &client.install, false)?;
+        crate::game_settings::capture(store, &client.local, profile)?;
     }
     Ok(())
 }

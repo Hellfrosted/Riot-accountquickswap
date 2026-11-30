@@ -1,4 +1,4 @@
-use crate::{preferences, session, store::Store, video};
+use crate::{preferences, session, store::Store};
 use reqwest::{Method, blocking::Client, redirect::Policy};
 use riot_storage::contained_path;
 use rune::Waker;
@@ -35,8 +35,8 @@ impl Watch {
         let riot = session::installation(store)?;
         let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
         let directory_name = profile.directory_name.clone();
-        let follower = video::sync_enabled(store, "SyncGameSettings")
-            && preferences::source_profile(store)
+        let follower = preferences::sync_enabled(store, "SyncGameSettings")
+            && preferences::source_profile(store, preferences::LEAGUE_SOURCE)
                 .is_some_and(|source| source.directory_name != directory_name);
         let (done, stop) = mpsc::channel();
         let (send, results) = mpsc::channel();

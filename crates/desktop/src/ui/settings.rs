@@ -351,54 +351,89 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
 }
 
 fn sync(s: &Desktop, t: &Theme) -> El {
+    use crate::{
+        game_settings::Target,
+        preferences::{LEAGUE_SOURCE, RIOT_SOURCE},
+    };
+
     let targets = [
-        ("Riot Client preferences", "SyncRiotClientSettings"),
-        ("League of Legends preferences", "SyncGameSettings"),
-        ("TFT video", "SyncTftSettings"),
-        ("VALORANT video", "SyncValorantSettings"),
+        (
+            "Riot Client language",
+            "SyncRiotClientSettings",
+            "Riot Client source",
+            RIOT_SOURCE,
+            "Client language only.",
+        ),
+        (
+            "League of Legends settings",
+            "SyncGameSettings",
+            "League settings source",
+            LEAGUE_SOURCE,
+            "Hotkeys, gameplay, audio and display.",
+        ),
+        (
+            "Standalone TFT settings",
+            Target::Tft.key(),
+            "TFT settings source",
+            Target::Tft.source_key(),
+            "Local audio mixer and display settings.",
+        ),
+        (
+            "VALORANT settings",
+            Target::ValorantHost.key(),
+            "VALORANT settings source",
+            Target::ValorantHost.source_key(),
+            "Local audio quality and display only. Crosshairs and keybinds stay with the account.",
+        ),
     ];
     let default_enabled = targets
         .iter()
-        .any(|(_, key)| s.config(key).as_bool().unwrap_or(false));
+        .any(|(_, key, ..)| s.config(key).as_bool().unwrap_or(false));
+    sections()
+        .child(section("Preferences", t).child(toggle(
+            s,
+            t,
+            "Sync settings",
+            "SyncSettingsEnabled",
+            default_enabled,
+        )))
+        .children(targets.map(|(title, key, label, source_key, detail)| {
+            section(title, t)
+                .child(t.label(detail, 13.0, t.muted).padding(4.0).wrap())
+                .child(toggle(s, t, "Share settings", key, false))
+                .child(settings_source(s, t, label, source_key))
+        }))
+}
+
+fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static str) -> El {
     let selected = s
         .store
         .as_ref()
-        .and_then(crate::preferences::source_profile);
-    let source = if s.profiles().is_empty() {
-        setting_row(
-            "League settings source",
+        .and_then(|store| crate::preferences::source_profile(store, key));
+    if s.profiles().is_empty() {
+        return setting_row(
+            label,
             choices().child(t.label("No accounts", 14.0, t.muted)),
             t,
-        )
-    } else {
-        dropdown(
-            "SharedSettingsSourceDirectory",
-            "League settings source",
-            selected.map_or(t.tr("Choose an account"), |profile| profile.display_name()),
-            PopupMenu::picker(
+        );
+    }
+    dropdown(
+        key,
+        label,
+        selected.map_or(t.tr("Choose an account"), |profile| profile.display_name()),
+        PopupMenu::picker(
+            std::iter::once(("", t.tr("No source"))).chain(
                 s.profiles()
                     .iter()
                     .map(|profile| (profile.directory_name.as_str(), profile.display_name())),
-                selected.map_or("", |profile| profile.directory_name.as_str()),
             ),
-            t,
-            |s, id, _| {
-                s.set_config("SharedSettingsSourceDirectory", json!(id));
-                s.play(Cue::Toggle);
-            },
-        )
-    };
-    sections().child(
-        section("Preferences", t)
-            .child(toggle(
-                s,
-                t,
-                "Sync settings",
-                "SyncSettingsEnabled",
-                default_enabled,
-            ))
-            .children(targets.map(|(title, key)| toggle(s, t, title, key, false)))
-            .child(source),
+            selected.map_or("", |profile| profile.directory_name.as_str()),
+        ),
+        t,
+        move |s, id, _| {
+            s.set_config(key, json!(id));
+            s.play(Cue::Toggle);
+        },
     )
 }
 
