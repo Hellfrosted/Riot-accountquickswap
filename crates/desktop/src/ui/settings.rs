@@ -38,29 +38,17 @@ impl SettingsTab {
 
 pub(super) fn view(s: &Desktop, t: &Theme) -> El {
     let tab = s.settings_tab;
-    let sidebar = matches!(t.skin, Skin::League | Skin::Neutral);
-    let menu = if sidebar {
-        col().w(156.0 + (t.scale - 1.0) * 70.0)
-    } else {
-        row().w_full().flex_wrap()
-    };
+    // Tabs use the TFT arrangement in every theme: a horizontal row above the panel.
+    let menu = row().w_full().flex_wrap();
     let panel_key = format!("settings-scroll-{}", tab.key());
     let menu = menu
         .role("tablist")
         .label(t.tr("settings"))
-        .orientation(if sidebar {
-            rune::Orientation::Vertical
-        } else {
-            rune::Orientation::Horizontal
-        })
+        .orientation(rune::Orientation::Horizontal)
         .focus_group()
         .on_key_preview(move |_: &mut Desktop, event, tx| {
             // Rune's tab group accepts both axes regardless of its accessible orientation.
-            let cross_axis = if sidebar {
-                matches!(event.key, Key::Left | Key::Right)
-            } else {
-                matches!(event.key, Key::Up | Key::Down)
-            };
+            let cross_axis = matches!(event.key, Key::Up | Key::Down);
             if cross_axis {
                 tx.live_only();
             }
@@ -78,14 +66,7 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
                 .min_h(36.0)
                 .justify_start()
                 .fill(t.accent.alpha(if active { 0.13 } else { 0.0 }))
-                .border_sides(
-                    if sidebar {
-                        [0.0, 0.0, 0.0, 3.0]
-                    } else {
-                        [0.0, 0.0, 2.0, 0.0]
-                    },
-                    ink,
-                )
+                .border_sides([0.0, 0.0, 2.0, 0.0], ink)
                 .child(
                     t.label(
                         item.title(),
@@ -103,12 +84,11 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
                         tx.instant();
                     }
                 });
-            let tab = if active {
+            if active {
                 tab.controls(&panel_key)
             } else {
                 tab
-            };
-            if sidebar { tab.w_full() } else { tab }
+            }
         }));
     let options = match tab {
         SettingsTab::General => general(s, t),
@@ -127,15 +107,7 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(12.0)
         .child(options);
-    let body = if sidebar {
-        row()
-            .items_start()
-            .gap(18.0)
-            .child(menu)
-            .child(content.h_full())
-    } else {
-        col().gap(13.0).child(menu).child(content.w_full())
-    };
+    let body = col().gap(13.0).child(menu).child(content.w_full());
     col()
         .key("settings-page")
         .w_full()

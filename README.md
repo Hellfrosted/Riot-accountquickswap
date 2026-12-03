@@ -49,8 +49,10 @@ and [VALORANT media](https://playvalorant.com/en-us/media/) pages.
 ## Appearance and language
 
 In **Settings → Appearance**, the League, VALORANT, Teamfight Tactics and 2XKO
-interface themes have their own layouts, controls and sound cues, with dark and
-light modes. Select a theme card to preview it live. **Settings → General → App
+interface themes have their own colors, button shapes, fonts and sound cues,
+with dark and light modes. They all use the same layout: controls stay where
+the Teamfight Tactics theme puts them when you switch themes. Select a theme
+card to preview it live. **Settings → General → App
 audio** turns the cues off. Changing themes does not change an account’s artwork
 or launch channel. The VALORANT, TFT and 2XKO cues use clips from
 [Kenney's CC0 UI SFX set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks):

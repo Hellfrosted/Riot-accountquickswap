@@ -1381,8 +1381,8 @@ fn built_in_artwork_survives_tab_changes_and_reopens_in_its_gallery() {
 
 #[cfg(test)]
 #[test]
-fn shell_navigation_responds_to_enter_in_the_top_bar_and_rail() {
-    for style in ["league_client", "tft"] {
+fn shell_navigation_responds_to_enter_in_the_rail() {
+    for style in ["league_client", "valorant", "tft", "2xko", "clean", "fancy"] {
         let mut desktop = Desktop::open_mode(true);
         desktop.set_config("AppAudioEnabled", json!(false));
         desktop.set_config("UIStyle", json!(style));
@@ -2097,7 +2097,7 @@ fn settings_keyboard_can_select_an_accent_color() {
 
 #[cfg(test)]
 #[test]
-fn settings_keyboard_activation_keeps_focus_when_theme_changes_layout() {
+fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
     let mut desktop = Desktop::open_mode(true);
     desktop.set_config("AppAudioEnabled", json!(false));
     desktop.set_config("UIStyle", json!("league_client"));
@@ -2454,18 +2454,10 @@ fn card_artwork_preview_exposes_the_displayed_caption() {
 
 #[cfg(test)]
 #[test]
-fn settings_announces_active_tab_and_panel_in_both_layouts() {
+fn settings_announces_active_tab_and_panel_in_every_theme() {
     use rune::accesskit::{Action, Orientation, Role};
 
-    for (style, orientation, next, cross_axis) in [
-        (
-            "league_client",
-            Orientation::Vertical,
-            Key::Down,
-            Key::Right,
-        ),
-        ("tft", Orientation::Horizontal, Key::Right, Key::Down),
-    ] {
+    for style in ["league_client", "valorant", "tft", "2xko"] {
         let mut desktop = Desktop::open_mode(true);
         desktop.set_config("AppAudioEnabled", json!(false));
         desktop.set_config("UIStyle", json!(style));
@@ -2476,7 +2468,7 @@ fn settings_announces_active_tab_and_panel_in_both_layouts() {
         runtime.window_focus(true);
         runtime.update(|_, tx| tx.focus("settings-general", true));
         runtime.frame(0.01);
-        runtime.key(KeyEvent::from(cross_axis));
+        runtime.key(KeyEvent::from(Key::Down));
         runtime.frame(0.02);
         assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
         runtime.check_live_only(false);
@@ -2501,7 +2493,7 @@ fn settings_announces_active_tab_and_panel_in_both_layouts() {
                 .iter()
                 .find(|(_, node)| node.role() == Role::TabPanel)
                 .expect("Settings panel");
-            assert_eq!(tabs.1.orientation(), Some(orientation));
+            assert_eq!(tabs.1.orientation(), Some(Orientation::Horizontal));
             let mut selected = Vec::new();
             for tab_id in tabs.1.children() {
                 let (_, tab) = tree.nodes.iter().find(|(id, _)| id == tab_id).unwrap();
@@ -2515,7 +2507,7 @@ fn settings_announces_active_tab_and_panel_in_both_layouts() {
             }
             assert_eq!(selected, [active]);
             if active == "settings-general" {
-                runtime.key(KeyEvent::from(next.clone()));
+                runtime.key(KeyEvent::from(Key::Right));
                 runtime.frame(0.03);
                 assert_eq!(runtime.presented_focus_key(), Some("settings-appearance"));
             }

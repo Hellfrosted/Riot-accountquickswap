@@ -52,6 +52,8 @@ impl Skin {
     }
 }
 
+// `Skin` describes only appearance. Screen layout follows the TFT arrangement
+// in every theme, so changing themes never moves controls around.
 struct Theme {
     skin: Skin,
     background: Color,
@@ -107,6 +109,35 @@ fn game_theme_palettes_keep_text_and_edges_distinguishable() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn every_theme_keeps_the_same_account_card_geometry() {
+    for scale in [1.0, 1.5, 2.0] {
+        let mut expected: Option<[f32; 4]> = None;
+        for style in ["league_client", "valorant", "tft", "2xko", "clean", "fancy"] {
+            let mut desktop = Desktop::open_mode(true);
+            desktop.set_config("AppAudioEnabled", json!(false));
+            desktop.set_config("TextScale", json!(scale));
+            desktop.set_config("UIStyle", json!(style));
+            let directory = desktop.profiles()[0].directory_name.clone();
+            let mut runtime =
+                rune::Runtime::new(desktop, view, (960.0, 540.0), rune::Env::default());
+            runtime.frame(0.0);
+            runtime.frame(0.01);
+            runtime.update(|desktop, _| {
+                let rect = desktop.card_bounds[&directory];
+                match expected {
+                    Some(bounds) => {
+                        assert_eq!(rect, bounds, "{style} moved the card at {scale} scale")
+                    }
+                    None => expected = Some(rect),
+                }
+            });
+        }
+        assert!(expected.is_some());
     }
 }
 
@@ -278,13 +309,17 @@ fn heading(title: &str, t: &Theme) -> El {
         name
     };
     let label = text(name).font(t.title(36.0)).color(t.foreground).wrap();
+    // A shared heading band keeps the content below it at the same y in every theme.
+    let band = 45.0 * t.scale;
     match t.skin {
         Skin::Valorant => row()
+            .h(band)
             .items_center()
             .gap(12.0)
             .child(el().size(4.0, 30.0).fill(t.accent))
             .child(label),
         Skin::Tft => row()
+            .h(band)
             .items_center()
             .gap(12.0)
             .child(
@@ -294,15 +329,17 @@ fn heading(title: &str, t: &Theme) -> El {
             )
             .child(label),
         Skin::TwoXko => row()
+            .h(band)
             .items_center()
             .gap(12.0)
             .child(el().size(24.0, 7.0).fill(t.accent).rotate(-0.35))
             .child(label)
             .child(el().grow(1.0).h(4.0).fill(t.edge)),
-        _ => col()
-            .gap(8.0)
-            .child(label)
-            .child(el().size(52.0, 2.0).fill(t.accent)),
+        _ => col().h(band).child(label).child(
+            el().size(52.0, 2.0)
+                .fill(t.accent)
+                .absolute(0.0, 53.0 * t.scale),
+        ),
     }
 }
 
@@ -345,11 +382,7 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
                 logo
             }
         }))
-        .child(if t.skin == Skin::Tft {
-            wordmark.grow(1.0).min_w(0.0)
-        } else {
-            wordmark
-        });
+        .child(wordmark.grow(1.0).min_w(0.0));
     let add = primary("add-account", "add-account", t)
         .press_on_return()
         .checked(s.page == Page::Editor)
@@ -373,9 +406,12 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
                 .on_press_tx(move |s: &mut Desktop, tx| {
                     s.show(page);
                     tx.instant();
-                });
+                })
+                .w_full()
+                .justify_start();
+            // Each skin keeps its own border treatment; only the placement is shared.
             match t.skin {
-                Skin::Tft => link.w_full().justify_start().border(1.0, ink.alpha(0.5)),
+                Skin::Tft => link.border(1.0, ink.alpha(0.5)),
                 Skin::Valorant => link.border_sides([2.0, 0.0, 0.0, 0.0], ink),
                 Skin::TwoXko => link
                     .border_sides([0.0, 0.0, 0.0, 3.0], ink)
@@ -387,54 +423,22 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
                 ),
             }
         });
-    match t.skin {
-        Skin::Tft => col()
-            .w(163.0 + 58.0 * (t.scale - 1.0))
-            .min_w(163.0 + 58.0 * (t.scale - 1.0))
-            .h_full()
-            .gap(12.0)
-            .padding(12.0)
-            .fill(t.rail)
-            .border_sides([0.0, 1.0, 0.0, 0.0], t.edge)
-            .child(brand)
-            .children(links)
-            .child(el().grow(1.0))
-            .child(add.w_full().min_h(46.0)),
-        _ => {
-            let bar = row()
-                .w_full()
-                .padding(10.0)
-                .gap(10.0)
-                .items_center()
-                .fill(t.rail)
-                .child(brand);
-            match t.skin {
-                Skin::Valorant => bar
-                    .border_sides([0.0, 0.0, 1.0, 0.0], t.edge)
-                    .child(el().grow(1.0))
-                    .children(links)
-                    .child(el().grow(1.0))
-                    .child(add),
-                Skin::TwoXko => bar
-                    .border_sides([0.0, 0.0, 3.0, 0.0], t.accent)
-                    .children(links)
-                    .child(el().grow(1.0))
-                    .child(add),
-                _ => bar
-                    .border_sides([2.0, 0.0, 1.0, 0.0], t.edge)
-                    .child(add)
-                    .children(links),
-            }
-        }
-    }
+    col()
+        .w(163.0 + 58.0 * (t.scale - 1.0))
+        .min_w(163.0 + 58.0 * (t.scale - 1.0))
+        .h_full()
+        .gap(12.0)
+        .padding(12.0)
+        .fill(t.rail)
+        .border_sides([0.0, 1.0, 0.0, 0.0], t.edge)
+        .child(brand)
+        .children(links)
+        .child(el().grow(1.0))
+        .child(add.w_full().min_h(46.0))
 }
 fn card_art_size(t: &Theme) -> (f32, f32) {
-    let (width, height) = match t.skin {
-        Skin::Valorant => (190.0, 218.0),
-        Skin::Tft => (226.0, 150.0),
-        Skin::TwoXko => (287.0, 128.0),
-        _ => (254.0, 106.0),
-    };
+    // Cards keep the TFT footprint so the grid stays put across themes.
+    let (width, height) = (226.0, 150.0);
     (
         width + (t.scale - 1.0) * 106.0,
         height + (t.scale - 1.0) * 24.0,
@@ -457,70 +461,45 @@ fn card_art(image: Option<&Image>, name: &str, pbe: bool, t: &Theme) -> El {
         }));
     let name = text(name).font(t.title(18.0)).truncate();
     let badge = t.label(channel, 12.0, channel_color);
-    match t.skin {
-        Skin::Tft => art.child(
-            row()
-                .pin(Some(8.0), None, Some(8.0), Some(8.0))
-                .items_center()
-                .padding(8.0)
-                .gap(8.0)
-                .radius(8.0)
-                .fill(t.rail)
-                .border(1.0, t.accent)
-                .child(name.color(t.foreground).grow(1.0).min_w(0.0))
-                .child(badge),
+    // The name and channel badge always sit in the same bottom bar. Each skin
+    // keeps its own fill and border, so the artwork still looks like its game.
+    let bar = row()
+        .pin(Some(8.0), None, Some(8.0), Some(8.0))
+        .items_center()
+        .padding(8.0)
+        .gap(8.0)
+        .child(name.color(t.foreground).grow(1.0).min_w(0.0))
+        .child(badge);
+    let bar = match t.skin {
+        Skin::Tft => bar.radius(8.0).fill(t.rail).border(1.0, t.accent),
+        Skin::Valorant => bar
+            .fill(t.rail)
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.accent),
+        Skin::TwoXko => bar
+            .fill(t.background)
+            .border_sides([3.0, 0.0, 0.0, 0.0], t.accent),
+        _ => bar
+            .fill(t.background)
+            .border(1.0, channel_color.alpha(0.65)),
+    };
+    let art = match t.skin {
+        Skin::Valorant => art.child(
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(3.0)
+                .fill(t.accent),
         ),
-        Skin::Valorant => art
-            .child(
-                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-                    .w(3.0)
-                    .fill(t.accent),
-            )
-            .child(
-                col()
-                    .pin(Some(3.0), None, Some(0.0), Some(0.0))
-                    .padding(8.0)
-                    .gap(2.0)
-                    .fill(t.rail)
-                    .border_sides([1.0, 0.0, 0.0, 0.0], t.accent)
-                    .child(badge)
-                    .child(name.color(t.foreground)),
-            ),
-        Skin::TwoXko => art
-            .child(
-                el().pin(None, Some(-22.0), Some(27.0), Some(-12.0))
-                    .w(8.0)
-                    .rotate(0.30)
-                    .fill(t.accent.alpha(0.78)),
-            )
-            .child(
-                row()
-                    .pin(Some(0.0), None, Some(24.0), Some(0.0))
-                    .padding(8.0)
-                    .gap(7.0)
-                    .items_center()
-                    .fill(t.background)
-                    .border_sides([3.0, 0.0, 0.0, 0.0], t.accent)
-                    .child(name.color(t.foreground).grow(1.0).min_w(0.0))
-                    .child(badge),
-            ),
-        _ => art
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
-            )
-            .child(
-                name.pin(Some(10.0), None, Some(10.0), Some(8.0))
-                    .color(Color::WHITE),
-            )
-            .child(
-                el().absolute(10.0, 10.0)
-                    .padding(5.0)
-                    .fill(t.background)
-                    .border(1.0, channel_color.alpha(0.65))
-                    .child(badge),
-            ),
-    }
+        Skin::TwoXko => art.child(
+            el().pin(None, Some(-22.0), Some(27.0), Some(-12.0))
+                .w(8.0)
+                .rotate(0.30)
+                .fill(t.accent.alpha(0.78)),
+        ),
+        _ => art.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
+        ),
+    };
+    art.child(bar)
 }
 
 fn accounts(s: &Desktop, t: &Theme) -> El {
@@ -1595,14 +1574,14 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .opacity(0.25),
         );
     }
-    let shell = if t.skin == Skin::Tft { row() } else { col() };
+    // The rail and body keep the same positions in every theme.
     root = root.child(
-        shell
+        row()
             .key("desktop-shell")
             .w_full()
             .h_full()
             .child(navigation(s, &t))
-            // Keep the Settings focus path stable when the navigation changes sides.
+            // Keeping this key stable preserves focus paths across themes.
             .child(
                 col()
                     .key("desktop-body")
