@@ -1,8 +1,9 @@
 use rune::{Image, ImageCache, Waker};
 use std::{
+    borrow::Cow,
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
 
@@ -48,6 +49,40 @@ macro_rules! presets {
 }
 
 pub const PRESETS: &[(&str, &[u8])] = presets![
+    // League of Legends
+    "league-elementalist-lux.webp",
+    "league-star-guardian-jinx.webp",
+    "league-kda-akali.webp",
+    "league-spirit-blossom-ahri.webp",
+    "league-high-noon-lucian.webp",
+    "league-project-vayne.webp",
+    "league-nightbringer-yasuo.webp",
+    "league-god-fist-lee-sin.webp",
+    "league-dj-sona.webp",
+    "league-pulsefire-ezreal.webp",
+    "league-gun-goddess-miss-fortune.webp",
+    "league-arcane-fractured-jinx.webp",
+    "league-omega-squad-teemo.webp",
+    "league-battle-queen-katarina.webp",
+    "league-ashen-graveknight-mordekaiser.webp",
+    "league-aatrox.webp",
+    "league-ahri.webp",
+    "league-ashe.webp",
+    "league-aurelion-sol.webp",
+    "league-bard.webp",
+    "league-ekko.webp",
+    "league-fiddlesticks.webp",
+    "league-gwen.webp",
+    "league-irelia.webp",
+    "league-jhin.webp",
+    "league-kayn.webp",
+    "league-kindred.webp",
+    "league-pantheon.webp",
+    "league-riven.webp",
+    "league-senna.webp",
+    "league-thresh.webp",
+    "league-yasuo.webp",
+    // Classic League backgrounds
     "9.webp",
     "11.webp",
     "12.webp",
@@ -59,61 +94,77 @@ pub const PRESETS: &[(&str, &[u8])] = presets![
     "18.webp",
     "19.webp",
     "20.webp",
-    // League of Legends
-    "league-aatrox.webp",
-    "league-ahri.webp",
-    "league-bard.webp",
-    "league-ekko.webp",
-    "league-jhin.webp",
-    "league-kayn.webp",
-    "league-kindred.webp",
-    "league-riven.webp",
-    "league-senna.webp",
-    "league-thresh.webp",
     // VALORANT
-    "valorant-jett.webp",
+    "valorant-astra.webp",
+    "valorant-breach.webp",
+    "valorant-brimstone.webp",
+    "valorant-chamber.webp",
+    "valorant-clove.webp",
+    "valorant-cypher.webp",
     "valorant-deadlock.webp",
-    "valorant-episode-8-act-i.webp",
+    "valorant-fade.webp",
     "valorant-gekko.webp",
     "valorant-harbor.webp",
+    "valorant-hush.webp",
     "valorant-iso.webp",
+    "valorant-jett.webp",
+    "valorant-kay-o.webp",
+    "valorant-killjoy.webp",
+    "valorant-miks.webp",
+    "valorant-neon.webp",
+    "valorant-omen.webp",
+    "valorant-phoenix.webp",
+    "valorant-raze.webp",
+    "valorant-reyna.webp",
     "valorant-sage.webp",
     "valorant-skye.webp",
     "valorant-sova.webp",
+    "valorant-tejo.webp",
+    "valorant-veto.webp",
     "valorant-viper.webp",
-    // Teamfight Tactics
-    "tft-chibi-forecast-janna.webp",
-    "tft-enchanted-wilds.webp",
-    "tft-chibi-majestic-empress-morgana.webp",
-    "tft-into-the-arcane.webp",
-    "tft-ko-coliseum.webp",
-    "tft-lore-and-legends.webp",
-    "tft-magic-n-mayhem.webp",
-    "tft-pengus-party.webp",
-    "tft-remix-rumble.webp",
-    "tft-space-gods.webp",
-    // League of Legends
-    "league-ashe.webp",
-    "league-aurelion-sol.webp",
-    "league-fiddlesticks.webp",
-    "league-gwen.webp",
-    "league-irelia.webp",
-    "league-pantheon.webp",
-    "league-yasuo.webp",
-    // VALORANT Agent Mastery
-    "valorant-chamber.webp",
-    "valorant-cypher.webp",
-    "valorant-killjoy.webp",
-    "valorant-neon.webp",
-    "valorant-phoenix.webp",
-    "valorant-reyna.webp",
-    // Teamfight Tactics
-    "tft-dragonlands.webp",
-    "tft-gizmos-and-gadgets.webp",
-    "tft-monsters-attack.webp",
+    "valorant-vyse.webp",
+    "valorant-waylay.webp",
+    "valorant-yoru.webp",
+    "valorant-episode-8-act-i.webp",
+    // Teamfight Tactics: newest sets first, then event and tactician art
     "tft-prismatic-tour.webp",
-    "tft-reckoning.webp",
+    "tft-enchanted-wilds.webp",
+    "tft-space-gods.webp",
+    "tft-lore-and-legends.webp",
+    "tft-ko-coliseum.webp",
+    "tft-cyber-city.webp",
+    "tft-into-the-arcane.webp",
+    "tft-magic-n-mayhem.webp",
+    "tft-inkborn-fables.webp",
+    "tft-remix-rumble.webp",
+    "tft-horizonbound.webp",
     "tft-runeterra-reforged.webp",
+    "tft-glitched-out.webp",
+    "tft-monsters-attack.webp",
+    "tft-uncharted-realms.webp",
+    "tft-dragonlands.webp",
+    "tft-neon-nights.webp",
+    "tft-gizmos-and-gadgets.webp",
+    "tft-dawn-of-heroes.webp",
+    "tft-reckoning.webp",
+    "tft-festival-of-beasts.webp",
+    "tft-fates.webp",
+    "tft-return-to-the-stars.webp",
+    "tft-galaxies.webp",
+    "tft-rise-of-the-elements.webp",
+    "tft-beta-set.webp",
+    "tft-pengus-party.webp",
+    "tft-chibi-forecast-janna.webp",
+    "tft-chibi-majestic-empress-morgana.webp",
+    // 2XKO
+    "2xko-ahri.webp",
+    "2xko-darius.webp",
+    "2xko-duo-ekko-ahri.webp",
+    "2xko-duo-yasuo-darius.webp",
+    "2xko-ekko.webp",
+    "2xko-illaoi-yasuo.webp",
+    "2xko-illaoi.webp",
+    "2xko-yasuo.webp",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,17 +174,10 @@ pub(crate) enum Gallery {
     Valorant,
     Tft,
     TwoXko,
-    LeagueArchive,
 }
 
 impl Gallery {
-    pub(crate) const ALL: [Self; 5] = [
-        Self::League,
-        Self::Valorant,
-        Self::Tft,
-        Self::TwoXko,
-        Self::LeagueArchive,
-    ];
+    pub(crate) const ALL: [Self; 4] = [Self::League, Self::Valorant, Self::Tft, Self::TwoXko];
 
     pub(crate) fn message(self) -> &'static str {
         match self {
@@ -141,57 +185,119 @@ impl Gallery {
             Self::Valorant => "valorant",
             Self::Tft => "teamfight-tactics",
             Self::TwoXko => "game-2xko",
-            Self::LeagueArchive => "league-archive",
         }
     }
 
+    pub(crate) fn presets(self) -> impl Iterator<Item = &'static str> {
+        PRESETS
+            .iter()
+            .map(|&(path, _)| path)
+            .filter(move |path| Self::classify_preset(path) == Some(self))
+    }
+
     pub(crate) fn for_preset(path: &str) -> Option<Self> {
+        Self::find_preset(path).map(|(gallery, _)| gallery)
+    }
+
+    pub(crate) fn find_preset(path: &str) -> Option<(Self, &'static str)> {
+        let &(preset, _) = PRESETS.iter().find(|&&(preset, _)| preset == path)?;
+        Some((Self::classify_preset(preset)?, preset))
+    }
+
+    fn classify_preset(path: &str) -> Option<Self> {
         let name = path.strip_prefix("preset/")?.strip_suffix(".webp")?;
         match name.split('-').next()? {
             "valorant" => Some(Self::Valorant),
             "tft" => Some(Self::Tft),
-            "league" if name != "league-ekko" => Some(Self::League),
-            _ => Some(Self::LeagueArchive),
+            "2xko" => Some(Self::TwoXko),
+            "league" => Some(Self::League),
+            _ if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) => {
+                Some(Self::League)
+            }
+            _ => None,
         }
     }
 }
 
-pub(crate) fn preset_title(path: &str) -> String {
+pub(crate) fn preset_title(path: &str) -> Cow<'static, str> {
     let name = path.trim_start_matches("preset/").trim_end_matches(".webp");
     let (_, name) = name.split_once('-').unwrap_or(("", name));
     match name {
         "episode-8-act-i" => "Episode 8: Act I".into(),
+        "kay-o" => "KAY/O".into(),
+        "kda-akali" => "K/DA Akali".into(),
+        "project-vayne" => "PROJECT: Vayne".into(),
+        "dj-sona" => "DJ Sona".into(),
+        "duo-ekko-ahri" => "Ekko & Ahri".into(),
+        "duo-yasuo-darius" => "Yasuo & Darius".into(),
+        "illaoi-yasuo" => "Illaoi & Yasuo".into(),
+        "glitched-out" => "Glitched Out!".into(),
+        "gizmos-and-gadgets" => "Gizmos & Gadgets".into(),
+        "into-the-arcane" => "Into the Arcane".into(),
+        "lore-and-legends" => "Lore & Legends".into(),
+        "monsters-attack" => "Monsters Attack!".into(),
+        "pengus-party" => "Pengu’s Party".into(),
+        "return-to-the-stars" => "Return to the Stars".into(),
+        "festival-of-beasts" => "Festival of Beasts".into(),
+        "rise-of-the-elements" => "Rise of the Elements".into(),
+        "dawn-of-heroes" => "Dawn of Heroes".into(),
         "ko-coliseum" => "K.O. Coliseum".into(),
         "magic-n-mayhem" => "Magic n’ Mayhem".into(),
-        _ => name
-            .split('-')
-            .map(|word| {
+        _ => {
+            let mut title = String::with_capacity(name.len());
+            for (index, word) in name.split('-').enumerate() {
+                if index != 0 {
+                    title.push(' ');
+                }
                 let mut letters = word.chars();
-                letters.next().map_or_else(String::new, |first| {
-                    format!(
-                        "{}{rest}",
-                        first.to_ascii_uppercase(),
-                        rest = letters.as_str()
-                    )
-                })
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+                if let Some(first) = letters.next() {
+                    title.push(first.to_ascii_uppercase());
+                    title.push_str(letters.as_str());
+                }
+            }
+            Cow::Owned(title)
+        }
     }
 }
 
 #[cfg(test)]
 #[test]
-fn featured_galleries_are_balanced_and_all_presets_are_browsable() {
+fn all_presets_are_unique_and_browsable_in_four_galleries() {
+    let mut paths = std::collections::HashSet::new();
     let mut counts = [0; Gallery::ALL.len()];
     for (path, _) in PRESETS {
+        assert!(paths.insert(*path), "duplicate preset: {path}");
         let index = Gallery::ALL
             .iter()
             .position(|&gallery| Some(gallery) == Gallery::for_preset(path))
             .expect("every shipped preset belongs to a gallery");
         counts[index] += 1;
     }
-    assert_eq!(&counts[..3], &[16; 3]);
+    assert!(counts.iter().all(|count| *count > 0));
+    for path in ["preset/9.webp", "preset/league-ekko.webp"] {
+        assert!(paths.contains(path));
+        assert_eq!(Gallery::for_preset(path), Some(Gallery::League));
+    }
+    assert_eq!(Gallery::for_preset("preset/tft-unshipped.webp"), None);
+}
+
+#[cfg(test)]
+#[test]
+fn every_gallery_thumbnail_decodes_with_the_desktop_image_cache() -> Result<(), String> {
+    let assets = Assets::new(Arc::new(|| {}));
+    for gallery in Gallery::ALL {
+        let thumbnails: Vec<_> = gallery
+            .presets()
+            .map(|path| (path, assets.thumbnail(gallery, path)))
+            .collect();
+        for (path, thumbnail) in thumbnails {
+            thumbnail
+                .ok_or_else(|| format!("missing gallery thumbnail: {path}"))?
+                .wait()
+                .map_err(|error| format!("could not decode {path}: {error}"))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn read_artwork(path: &Path) -> io::Result<(Vec<u8>, String)> {
@@ -218,32 +324,6 @@ pub(crate) fn read_artwork(path: &Path) -> io::Result<(Vec<u8>, String)> {
         ));
     }
     Ok((bytes, extension))
-}
-
-pub(crate) struct Artwork {
-    pub path: PathBuf,
-    pub name: String,
-    pub image: Image,
-}
-
-pub(crate) fn folder_artwork(cache: &ImageCache, folder: &Path) -> io::Result<Vec<Artwork>> {
-    let mut files = fs::read_dir(folder)?
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .map(|entry| entry.path())
-        .collect::<Vec<_>>();
-    files.sort_unstable();
-    Ok(files
-        .into_iter()
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_string_lossy().into_owned();
-            let (bytes, _) = read_artwork(&path).ok()?;
-            let image = cache.load_scaled(bytes, 224.0, 1.5);
-            image.wait().ok()?;
-            Some(Artwork { path, name, image })
-        })
-        .take(16)
-        .collect())
 }
 
 pub struct Assets {
@@ -305,15 +385,14 @@ impl Assets {
         Some(cache.load_scaled(bytes, 420.0, 2.0))
     }
 
-    pub fn thumbnails(&self) -> Vec<Image> {
-        let images: Vec<_> = PRESETS
-            .iter()
-            .map(|(_, bytes)| self.cache.load_scaled(*bytes, 224.0, 1.5))
-            .collect();
-        for image in &images {
-            self.wait_for_fixture(image);
+    pub fn thumbnail(&self, gallery: Gallery, location: &str) -> Option<Image> {
+        if Gallery::classify_preset(location) != Some(gallery) {
+            return None;
         }
-        images
+        let (_, bytes) = PRESETS.iter().find(|(name, _)| *name == location)?;
+        let image = self.cache.load_scaled(*bytes, 224.0, 1.5);
+        self.wait_for_fixture(&image);
+        Some(image)
     }
 
     fn wait_for_fixture(&self, image: &Image) {

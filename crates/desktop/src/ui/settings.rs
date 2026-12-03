@@ -1,7 +1,7 @@
-use super::{Theme, action, button, choice, color, pick_backup, pick_client};
+use super::{Skin, Theme, action, button, color, heading, pick_backup, pick_client, radio_choice};
 use crate::{Deletion, Desktop, audio::Cue, language};
 use fluent_bundle::FluentArgs;
-use rune::{Color, El, HasPopup, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, HasPopup, Key, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
 use serde_json::json;
 use std::borrow::Cow;
 
@@ -38,28 +38,54 @@ impl SettingsTab {
 
 pub(super) fn view(s: &Desktop, t: &Theme) -> El {
     let tab = s.settings_tab;
-    let menu = col()
-        .w(150.0 + (t.scale - 1.0) * 92.0)
-        .gap(4.0)
-        .child(
-            text(t.tr("settings"))
-                .font(t.title(26.0))
-                .color(t.foreground),
-        )
-        .child(el().h(6.0))
+    let sidebar = matches!(t.skin, Skin::League | Skin::Neutral);
+    let menu = if sidebar {
+        col().w(156.0 + (t.scale - 1.0) * 70.0)
+    } else {
+        row().w_full().flex_wrap()
+    };
+    let panel_key = format!("settings-scroll-{}", tab.key());
+    let menu = menu
+        .role("tablist")
+        .label(t.tr("settings"))
+        .orientation(if sidebar {
+            rune::Orientation::Vertical
+        } else {
+            rune::Orientation::Horizontal
+        })
+        .focus_group()
+        .on_key_preview(move |_: &mut Desktop, event, tx| {
+            // Rune's tab group accepts both axes regardless of its accessible orientation.
+            let cross_axis = if sidebar {
+                matches!(event.key, Key::Left | Key::Right)
+            } else {
+                matches!(event.key, Key::Up | Key::Down)
+            };
+            if cross_axis {
+                tx.live_only();
+            }
+            cross_axis
+        })
+        .gap(6.0)
         .children(SettingsTab::ALL.into_iter().map(|item| {
             let active = item == tab;
-            button(format!("settings-{}", item.key()), item.title(), t)
-                .checked(active)
-                .w_full()
-                .h(32.0 + (t.scale - 1.0) * 16.0)
+            let ink = if active { t.accent } else { t.muted };
+            let tab = button(format!("settings-{}", item.key()), item.title(), t)
+                .press_on_return()
+                .role("tab")
+                .focus_selected(active)
+                .h_fit()
+                .min_h(36.0)
                 .justify_start()
-                .border(1.0, if active { t.accent } else { Color::TRANSPARENT })
-                .fill(if active {
-                    t.accent.alpha(0.12)
-                } else {
-                    Color::TRANSPARENT
-                })
+                .fill(t.accent.alpha(if active { 0.13 } else { 0.0 }))
+                .border_sides(
+                    if sidebar {
+                        [0.0, 0.0, 0.0, 3.0]
+                    } else {
+                        [0.0, 0.0, 2.0, 0.0]
+                    },
+                    ink,
+                )
                 .child(
                     t.label(
                         item.title(),
@@ -69,10 +95,20 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
                     .wrap(),
                 )
                 .on_press_tx(move |s: &mut Desktop, tx| {
-                    s.settings_tab = item;
-                    s.play(Cue::Navigation);
-                    tx.instant();
-                })
+                    if s.settings_tab == item {
+                        tx.live_only();
+                    } else {
+                        s.settings_tab = item;
+                        s.play(Cue::Navigation);
+                        tx.instant();
+                    }
+                });
+            let tab = if active {
+                tab.controls(&panel_key)
+            } else {
+                tab
+            };
+            if sidebar { tab.w_full() } else { tab }
         }));
     let options = match tab {
         SettingsTab::General => general(s, t),
@@ -80,46 +116,47 @@ pub(super) fn view(s: &Desktop, t: &Theme) -> El {
         SettingsTab::Sync => sync(s, t),
         SettingsTab::Data => data(t),
     };
-    row()
+    let content = col()
+        .key(panel_key)
+        .role("tabpanel")
+        .label(t.tr(tab.title()))
+        .grow(1.0)
+        .min_h(0.0)
+        .min_w(0.0)
+        .max_w(850.0)
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(12.0)
+        .child(options);
+    let body = if sidebar {
+        row()
+            .items_start()
+            .gap(18.0)
+            .child(menu)
+            .child(content.h_full())
+    } else {
+        col().gap(13.0).child(menu).child(content.w_full())
+    };
+    col()
         .key("settings-page")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .gap(18.0)
-        .items_start()
-        .child(menu)
-        .child(
-            col()
-                .key(format!("settings-scroll-{}", tab.key()))
-                .grow(1.0)
-                .h_full()
-                .min_h(0.0)
-                .min_w(0.0)
-                .max_w(840.0)
-                .scroll(ScrollSpec::default())
-                .scroll_edge_fade(14.0)
-                .child(options),
-        )
+        .gap(15.0)
+        .child(heading("settings", t))
+        .child(body.grow(1.0).min_h(0.0).min_w(0.0))
 }
 
 fn sections() -> El {
-    col().w_full().gap(9.0)
+    col().w_full().gap(14.0)
 }
 
 fn section(title: &str, t: &Theme) -> El {
-    col()
-        .w_full()
-        .padding(8.0)
-        .gap(3.0)
-        .fill(t.panel)
-        .border(1.0, t.edge)
-        .child(
-            text(t.tr(title))
-                .font(t.title(16.0))
-                .color(t.accent)
-                .padding(4.0)
-                .wrap(),
-        )
+    t.panel(col().w_full().padding(12.0).gap(6.0)).child(
+        text(t.tr(title))
+            .font(t.title(18.0))
+            .color(t.foreground)
+            .wrap(),
+    )
 }
 
 fn choices() -> El {
@@ -140,10 +177,6 @@ fn setting_row(label: &str, controls: El, t: &Theme) -> El {
         .child(controls.grow(1.0).min_w(0.0))
 }
 
-fn option(title: &str, selected: bool, t: &Theme, set: impl Fn(&mut Desktop) + 'static) -> El {
-    choice(title, selected, t, set).h(30.0 + (t.scale - 1.0) * 18.0)
-}
-
 fn dropdown(
     key: &'static str,
     label: &str,
@@ -156,24 +189,21 @@ fn dropdown(
         label,
         choices().child(
             button(key, label, t)
+                .press_on_return()
                 .label(t.message(
                     "setting-value",
                     FluentArgs::from_iter([("label", t.tr(label).as_ref()), ("value", value)]),
                 ))
                 .has_popup(HasPopup::Menu)
                 .w(180.0 + (t.scale - 1.0) * 110.0)
-                .h(30.0 + (t.scale - 1.0) * 18.0)
+                .h_fit()
+                .min_h(30.0 + (t.scale - 1.0) * 18.0)
                 .child(
                     row()
                         .w_full()
                         .items_center()
                         .gap(8.0)
-                        .child(
-                            t.raw(value, 15.0, t.foreground)
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .truncate(),
-                        )
+                        .child(t.raw(value, 15.0, t.foreground).grow(1.0).min_w(0.0).wrap())
                         .child(t.raw("▾", 15.0, t.accent)),
                 )
                 .on_press_tx(move |_: &mut Desktop, tx| {
@@ -214,6 +244,9 @@ fn config_picker(
         PopupMenu::picker(options.iter().map(|(id, value)| (*id, title(value))), id),
         t,
         move |s, id, tx| {
+            if s.config(key).as_str() == Some(id) {
+                return;
+            }
             let before = super::color_scheme(s);
             s.set_config(key, json!(id));
             let after = super::color_scheme(s);
@@ -258,17 +291,28 @@ fn general(s: &Desktop, t: &Theme) -> El {
                         )
                         .child(
                             button("select-riot-client", "browse-folders", t)
+                                .press_on_return()
                                 .child(t.label("browse-folders", 15.0, t.foreground))
                                 .on_press_tx(pick_client),
                         ),
                 )
                 .child(setting_row(
                     "channel-for-older-accounts",
-                    choices().children([("live", false), ("pbe", true)].map(|(title, value)| {
-                        option(title, pbe == value, t, move |s| {
-                            s.set_config("UsePbe", json!(value))
-                        })
-                    })),
+                    choices()
+                        .role("radiogroup")
+                        .label(t.tr("channel-for-older-accounts"))
+                        .focus_group()
+                        .children([("live", false), ("pbe", true)].map(|(title, value)| {
+                            radio_choice(title, pbe == value, t)
+                                .h(30.0 + (t.scale - 1.0) * 18.0)
+                                .on_press_tx(move |s: &mut Desktop, tx| {
+                                    if s.config("UsePbe").as_bool() == Some(value) {
+                                        tx.live_only();
+                                    } else {
+                                        s.set_config("UsePbe", json!(value));
+                                    }
+                                })
+                        })),
                     t,
                 ))
                 .child(toggle(s, t, "appear-offline", "AppearOffline", false)),
@@ -283,22 +327,90 @@ fn general(s: &Desktop, t: &Theme) -> El {
 
 fn appearance(s: &Desktop, t: &Theme) -> El {
     let style = super::ui_style(s);
-    let accent = s.config("AccentColor").as_str().unwrap_or("white");
+    let (accent, _) = super::selected_accent(s);
     let locale = language::picker_locale(s.config("SelectedLanguage").as_str().unwrap_or("en_US"));
-    let mut theme = section("interface", t).child(config_picker(
-        "UIStyle",
-        "theme",
-        &[
-            ("league_client", "league-client"),
-            ("valorant", "valorant"),
-            ("tft", "teamfight-tactics"),
-            ("2xko", "game-2xko"),
-            ("clean", "clean"),
-            ("fancy", "fancy"),
-        ],
-        style,
-        t,
-    ));
+    let mut theme = section("interface", t)
+        .child(t.label("theme", 14.0, t.muted))
+        .child(
+            col()
+                .role("radiogroup")
+                .label(t.tr("theme"))
+                .focus_group()
+                .w_full()
+                .equal_columns(3)
+                .gap(7.0)
+                .children(
+                    [
+                        ("league_client", "league-client"),
+                        ("valorant", "valorant"),
+                        ("tft", "teamfight-tactics"),
+                        ("2xko", "game-2xko"),
+                        ("clean", "clean"),
+                        ("fancy", "fancy"),
+                    ]
+                    .map(|(id, title)| {
+                        let sample = Theme::for_style(s, id);
+                        let active = style == id;
+                        let preview = el()
+                            .w_full()
+                            .h(25.0)
+                            .fill(sample.background)
+                            .border(1.0, sample.edge)
+                            .radius(sample.radius())
+                            .child(match sample.skin {
+                                Skin::Tft => el()
+                                    .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                                    .w(26.0)
+                                    .gradient(sample.accent, sample.rail),
+                                Skin::Valorant => el()
+                                    .pin(Some(32.0), Some(0.0), Some(32.0), None)
+                                    .h(5.0)
+                                    .fill(sample.accent),
+                                Skin::TwoXko => el()
+                                    .pin(None, None, Some(8.0), Some(2.0))
+                                    .size(34.0, 8.0)
+                                    .fill(sample.accent)
+                                    .rotate(-0.25),
+                                _ => el()
+                                    .pin(Some(0.0), Some(0.0), Some(0.0), None)
+                                    .h(3.0)
+                                    .gradient(sample.edge, sample.accent),
+                            });
+                        button(id, title, t)
+                            .role("radio")
+                            .focus_selected(active)
+                            .press_on_return()
+                            .h_fit()
+                            .w_full()
+                            .min_w(0.0)
+                            .border(
+                                if active { 2.0 } else { 1.0 },
+                                if active { t.accent } else { t.edge },
+                            )
+                            .child(
+                                col().w_full().gap(5.0).child(preview).child(
+                                    text(t.tr(title))
+                                        .font(sample.title(14.0))
+                                        .color(t.foreground)
+                                        .wrap(),
+                                ),
+                            )
+                            .on_press_tx(move |s: &mut Desktop, tx| {
+                                if s.config("UIStyle").as_str() == Some(id) {
+                                    tx.live_only();
+                                    return;
+                                }
+                                let before = super::color_scheme(s);
+                                s.set_config("UIStyle", json!(id));
+                                let after = super::color_scheme(s);
+                                if before != after {
+                                    tx.set_color_scheme(after);
+                                }
+                                s.play(Cue::Navigation);
+                            })
+                    }),
+                ),
+        );
     if super::game_theme(style) {
         theme = theme.child(config_picker(
             "ThemeMode",
@@ -310,15 +422,27 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
     } else {
         theme = theme.child(setting_row(
             "accent-color",
-            choices().children(super::ACCENTS.map(|(key, tint)| {
-                button(key, &format!("accent-{key}"), t)
-                    .size(30.0, 30.0)
-                    .checked(accent == key)
-                    .fill(color(tint))
-                    .border(2.0, if accent == key { t.foreground } else { t.edge })
-                    .child(t.raw(if accent == key { "✓" } else { "" }, 16.0, Color::BLACK))
-                    .on_press(move |s: &mut Desktop| s.set_config("AccentColor", json!(key)))
-            })),
+            choices()
+                .role("radiogroup")
+                .label(t.tr("accent-color"))
+                .focus_group()
+                .children(super::ACCENTS.map(|(key, tint)| {
+                    button(key, &format!("accent-{key}"), t)
+                        .role("radio")
+                        .focus_selected(accent == key)
+                        .press_on_return()
+                        .size(30.0, 30.0)
+                        .fill(color(tint))
+                        .border(2.0, if accent == key { t.foreground } else { t.edge })
+                        .child(t.raw(if accent == key { "✓" } else { "" }, 16.0, Color::BLACK))
+                        .on_press_tx(move |s: &mut Desktop, tx| {
+                            if s.config("AccentColor").as_str() == Some(key) {
+                                tx.live_only();
+                            } else {
+                                s.set_config("AccentColor", json!(key));
+                            }
+                        })
+                })),
             t,
         ));
     }
@@ -342,7 +466,10 @@ fn appearance(s: &Desktop, t: &Theme) -> El {
         t,
         |s, id, _| {
             if let Ok(percent) = id.parse::<u16>() {
-                s.set_config("TextScale", json!(f64::from(percent) / 100.0));
+                let scale = f64::from(percent) / 100.0;
+                if s.config("TextScale").as_f64() != Some(scale) {
+                    s.set_config("TextScale", json!(scale));
+                }
             }
         },
     );
@@ -484,8 +611,10 @@ fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static st
             } else {
                 return;
             };
-            s.set_config(key, json!(directory));
-            s.play(Cue::Toggle);
+            if s.config(key).as_str() != Some(directory) {
+                s.set_config(key, json!(directory));
+                s.play(Cue::Toggle);
+            }
         },
     )
 }
@@ -499,11 +628,13 @@ fn data(t: &Theme) -> El {
                     choices()
                         .child(
                             button("export-backup", "export-backup", t)
+                                .press_on_return()
                                 .child(t.label("export-backup", 15.0, t.foreground))
                                 .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, true)),
                         )
                         .child(
                             button("import-backup", "restore-backup", t)
+                                .press_on_return()
                                 .child(t.label("restore-backup", 15.0, t.foreground))
                                 .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, false)),
                         ),
@@ -541,7 +672,15 @@ fn data(t: &Theme) -> El {
 
 fn toggle(s: &Desktop, t: &Theme, title: &str, key: &'static str, default: bool) -> El {
     let enabled = s.config(key).as_bool().unwrap_or(default);
+    let knob = match t.skin {
+        Skin::League => el().size(8.0, 8.0).rotate(std::f32::consts::FRAC_PI_4),
+        Skin::Valorant => el().size(4.0, 12.0),
+        Skin::TwoXko => el().size(13.0, 10.0).rotate(0.22),
+        _ => el().size(11.0, 11.0).radius(6.0),
+    }
+    .fill(if enabled { t.accent } else { t.muted });
     button(key, title, t)
+        .press_on_return()
         .role("switch")
         .checked(enabled)
         .h(32.0 + (t.scale - 1.0) * 20.0)
@@ -571,9 +710,9 @@ fn toggle(s: &Desktop, t: &Theme, title: &str, key: &'static str, default: bool)
                         } else {
                             t.background
                         })
-                        .children((!enabled).then(|| el().size(10.0, 10.0).fill(t.muted)))
-                        .child(el().grow(1.0))
-                        .children(enabled.then(|| el().size(10.0, 10.0).fill(t.accent))),
+                        .radius(if t.skin == Skin::Tft { 9.0 } else { 0.0 })
+                        .children(enabled.then(|| el().grow(1.0)))
+                        .child(knob),
                 ),
         )
         .on_press(move |s: &mut Desktop| {
