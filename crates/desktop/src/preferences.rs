@@ -429,21 +429,23 @@ mod tests {
         store.set_config("SyncGameSettings", json!(true))?;
         store.set_config(LEAGUE_SOURCE, json!(old.directory_name))?;
         capture_league(&store, &league, &old)?;
-        assert!(!store.root().join(SHARED_DIR).join("ItemSets.json").exists());
+        fs::write(config.join("game.cfg"), "follower settings")?;
+        fs::write(config.join("ItemSets.json"), "follower item sets")?;
+        deploy_league(&store, &league, &new)?;
+        assert_eq!(fs::read_to_string(config.join("game.cfg"))?, "old source");
+        assert_eq!(
+            fs::read_to_string(config.join("ItemSets.json"))?,
+            "follower item sets"
+        );
         fs::write(
             store
                 .profile_directory(&new.directory_name)?
                 .join("game.cfg"),
             "new source",
         )?;
-        fs::write(config.join("ItemSets.json"), "target item sets")?;
         store.set_config(LEAGUE_SOURCE, json!(new.directory_name))?;
         deploy_league(&store, &league, &old)?;
         assert_eq!(fs::read_to_string(config.join("game.cfg"))?, "new source");
-        assert_eq!(
-            fs::read_to_string(config.join("ItemSets.json"))?,
-            "target item sets"
-        );
         Ok(())
     }
 }

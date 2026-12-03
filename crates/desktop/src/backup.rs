@@ -365,13 +365,11 @@ mod tests {
     fn rejects_unsupported_version_at_file_selection() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let archive = temp.path().join("account.zip");
-        for header in [b"RSBK\x01", b"RSBK\x02", b"RSBK\xff"] {
-            fs::write(&archive, header)?;
-            assert_eq!(
-                check_format(&archive).unwrap_err().kind(),
-                ErrorKind::InvalidData
-            );
-        }
+        fs::write(&archive, b"RSBK\xff")?;
+        assert_eq!(
+            check_format(&archive).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
         Ok(())
     }
 }

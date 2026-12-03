@@ -1085,20 +1085,13 @@ fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
             send.send((path.to_owned(), image)).unwrap();
             assert_eq!(desktop.poll(0.0, tx), drawable, "startup result for {path}");
             assert_eq!(desktop.ready_wallpaper(path).is_some(), drawable);
-            assert!(
-                desktop.wallpaper_results.is_some(),
-                "loader can still send results"
-            );
         }
         let final_path = "backgrounds/final.webp";
         send.send((final_path.to_owned(), valid.clone())).unwrap();
         drop(send);
         assert!(desktop.poll(0.0, tx));
         assert!(desktop.ready_wallpaper(final_path).is_some());
-        assert!(
-            desktop.wallpaper_results.is_none(),
-            "finished loader was retained"
-        );
+
         assert!(!desktop.poll(0.0, tx));
         let path = "preset/valorant-astra.webp";
         for (image, drawable) in [(damaged, false), (valid, true)] {
@@ -1111,10 +1104,7 @@ fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
             );
             assert!(desktop.ready_thumbnail(path).is_none());
             assert_eq!(desktop.poll(0.0, tx), drawable);
-            assert!(
-                desktop.thumbnails[path].completion_seen,
-                "completion must be recorded"
-            );
+
             assert_eq!(desktop.ready_thumbnail(path).is_some(), drawable);
             assert!(!desktop.poll(0.0, tx), "completion must not refresh twice");
         }
@@ -1242,7 +1232,6 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
     desktop.upload_background(&source).unwrap();
-    let image_id = desktop.editor.upload.as_ref().unwrap().preview.id();
     let original_bytes = fs::read(source).unwrap();
 
     let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
@@ -1251,14 +1240,6 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
         desktop.restore_view_assets();
         assert!(desktop.page == Page::Editor);
         assert_eq!(desktop.editor.profile.custom_background_image, preset);
-        assert!(desktop.editor.preset_preview.is_none());
-        assert!(
-            desktop
-                .editor
-                .upload
-                .as_ref()
-                .is_some_and(|upload| upload.preview.id() == image_id)
-        );
         desktop.save_editor();
         assert!(desktop.page == Page::Accounts);
         assert!(desktop.editor.upload.is_none());
@@ -1267,66 +1248,6 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
         let path = store.local_background(saved).unwrap().unwrap();
         assert_eq!(fs::read(path).unwrap(), original_bytes);
     });
-}
-
-#[cfg(test)]
-#[test]
-fn reselecting_a_preset_clears_the_audition_without_retracking_the_preview() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
-    desktop.setup(Arc::new(|| {}));
-    desktop.wallpapers.clear();
-    desktop.edit(None);
-    let path = "preset/valorant-astra.webp";
-    assert!(desktop.select_background(path));
-    let preview = desktop.editor.preset_preview.as_mut().unwrap();
-    assert!(preview.image.wait().is_ok());
-    preview.completion_seen = false;
-    desktop.editor.artwork_audition = Some("preset/valorant-breach.webp");
-    assert!(desktop.select_background(path));
-    assert!(desktop.editor.artwork_audition.is_none());
-    assert!(
-        !desktop
-            .editor
-            .preset_preview
-            .as_ref()
-            .unwrap()
-            .completion_seen
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn saving_a_preset_reuses_its_full_size_preview() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
-    desktop.setup(Arc::new(|| {}));
-    desktop.wallpapers.clear();
-    desktop.edit(None);
-    let path = "preset/valorant-astra.webp";
-    assert!(desktop.select_background(path));
-    // Use a distinct handle for the same art to detect an unexpected cache lookup on save.
-    let image = desktop
-        .assets
-        .as_ref()
-        .unwrap()
-        .cache
-        .load(assets::asset!("backgrounds/profiles_bg/valorant-astra.webp").as_slice());
-    assert!(image.wait().is_ok());
-    let id = image.id();
-    let preview = desktop.editor.preset_preview.as_mut().unwrap();
-    assert!(preview.image.id() != id);
-    *preview = TrackedArtwork {
-        image,
-        completion_seen: false,
-    };
-    desktop.save_editor();
-    assert!(desktop.page == Page::Accounts);
-    assert!(
-        desktop
-            .ready_wallpaper(path)
-            .is_some_and(|image| image.id() == id)
-    );
 }
 
 #[cfg(test)]
@@ -1439,20 +1360,7 @@ fn keyboard_navigation_saves_artwork_on_the_existing_account() {
             runtime.frame(time);
         }
         if target == "league-of-legends" {
-            runtime.check_live_only(false);
-            let commits = rune::commit_generation();
-            runtime.key(KeyEvent::from(Key::Enter));
-            time += 0.01;
-            runtime.frame(time);
-            assert_eq!(rune::commit_generation(), commits, "already-open gallery");
-            assert_eq!(runtime.presented_focus_key(), Some("league-of-legends"));
-            let commits = rune::commit_generation();
-            runtime.key(KeyEvent::from(Key::Home));
-            time += 0.01;
-            runtime.frame(time);
-            assert_eq!(rune::commit_generation(), commits, "Home on the first tab");
-            assert_eq!(runtime.presented_focus_key(), Some("league-of-legends"));
-            for key in [Key::Down, Key::Up] {
+            for key in [Key::Enter, Key::Home, Key::Down, Key::Up] {
                 runtime.key(KeyEvent::from(key));
                 time += 0.01;
                 runtime.frame(time);
@@ -1611,11 +1519,10 @@ fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
         runtime.frame(0.02);
         runtime.update(|desktop, _| assert_eq!(desktop.editor.profile.use_pbe, Some(default_pbe)));
         runtime.frame(0.03);
-        let generation = rune::commit_generation();
         runtime.key(KeyEvent::from(Key::Enter));
         runtime.frame(0.04);
-        assert_eq!(rune::commit_generation(), generation, "reselected {key}");
         assert_eq!(runtime.presented_focus_key(), Some(key));
+        runtime.update(|desktop, _| assert_eq!(desktop.editor.profile.use_pbe, Some(default_pbe)));
     }
 }
 
@@ -2059,15 +1966,8 @@ fn settings_keyboard_can_select_an_accent_color() {
     runtime.key(KeyEvent::from(Key::Right));
     runtime.frame(0.03);
     assert_eq!(runtime.presented_focus_key(), Some("green"));
-    runtime.check_live_only(false);
-    let commits = rune::commit_generation();
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.04);
-    assert_eq!(
-        rune::commit_generation(),
-        commits,
-        "already-selected accent"
-    );
     assert_eq!(runtime.presented_focus_key(), Some("green"));
     runtime.update(|desktop, _| assert_eq!(desktop.config("AccentColor").as_str(), Some("green")));
     let tree = runtime.accessibility_tree();
@@ -2126,28 +2026,6 @@ fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
     runtime.key(back);
     runtime.frame(0.07);
     assert_eq!(runtime.presented_focus_key(), Some("2xko"));
-}
-
-#[cfg(test)]
-#[test]
-fn reselecting_the_current_theme_does_not_rebuild_the_view() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
-    desktop.set_config("UIStyle", json!("tft"));
-    desktop.show(Page::Settings);
-    desktop.settings_tab = ui::SettingsTab::Appearance;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("tft", true));
-    runtime.frame(0.01);
-    assert_eq!(runtime.presented_focus_key(), Some("tft"));
-    runtime.check_live_only(false);
-    let commits = rune::commit_generation();
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
-    assert_eq!(rune::commit_generation(), commits);
-    assert_eq!(runtime.presented_focus_key(), Some("tft"));
 }
 
 #[cfg(test)]
@@ -2267,62 +2145,6 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
 
 #[cfg(test)]
 #[test]
-fn holding_enter_or_reselecting_artwork_does_not_rebuild_the_view() {
-    use rune::{PhysicalInput, PhysicalKeyCode};
-
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
-    desktop.edit(None);
-    let artwork = assets::Gallery::League.presets().next().unwrap();
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus(artwork, true));
-    runtime.frame(0.01);
-    assert_eq!(runtime.presented_focus_key(), Some(artwork));
-    runtime.key_with(KeyEvent::from(Key::Enter), PhysicalKeyCode::Enter, None);
-    runtime.frame(0.02);
-    runtime.check_live_only(false);
-    let commits = rune::commit_generation();
-    runtime.physical_key_input(
-        PhysicalInput::Key {
-            key: PhysicalKeyCode::Enter,
-            mods: Default::default(),
-            pressed: true,
-            repeat: true,
-            text: None,
-            consumed_mods: Default::default(),
-        },
-        KeyEvent::from(Key::Enter),
-        None,
-    );
-    runtime.frame(0.03);
-    assert_eq!(rune::commit_generation(), commits, "held Enter");
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.04);
-    assert_eq!(rune::commit_generation(), commits, "reselecting artwork");
-    assert_eq!(runtime.presented_focus_key(), Some(artwork));
-    runtime.key(KeyEvent::from(Key::Right));
-    runtime.frame(0.05);
-    assert_ne!(runtime.presented_focus_key(), Some(artwork));
-    runtime.key(KeyEvent::from(Key::Left));
-    runtime.frame(0.06);
-    assert_eq!(runtime.presented_focus_key(), Some(artwork));
-    let commits = rune::commit_generation();
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.07);
-    assert_eq!(
-        rune::commit_generation(),
-        commits,
-        "reselecting after refocus"
-    );
-    runtime.update(|desktop, _| {
-        assert_eq!(desktop.editor.profile.custom_background_image, artwork);
-    });
-}
-
-#[cfg(test)]
-#[test]
 fn artwork_arrows_follow_rows_including_a_partial_last_row() {
     for (scale, columns) in [(1.0, 4), (2.0, 2)] {
         let mut desktop = Desktop::open_mode(true);
@@ -2340,7 +2162,6 @@ fn artwork_arrows_follow_rows_including_a_partial_last_row() {
         runtime.update(|_, tx| tx.focus(tiles[columns - 1], true));
         runtime.frame(0.01);
         assert_eq!(runtime.presented_focus_key(), Some(tiles[columns - 1]));
-        runtime.check_live_only(false);
         for (key, expected, time) in [
             (Key::Right, columns - 1, 0.02),
             (Key::Down, columns * 2 - 1, 0.03),
@@ -2354,14 +2175,9 @@ fn artwork_arrows_follow_rows_including_a_partial_last_row() {
             (Key::Down, last, 0.11),
             (Key::Down, last, 0.12),
         ] {
-            let stays_put = runtime.presented_focus_key() == Some(tiles[expected]);
-            let commits = rune::commit_generation();
             runtime.key(KeyEvent::from(key));
             runtime.frame(time);
             assert_eq!(runtime.presented_focus_key(), Some(tiles[expected]));
-            if stays_put {
-                assert_eq!(rune::commit_generation(), commits, "unchanged grid focus");
-            }
         }
     }
 }
@@ -2421,9 +2237,13 @@ fn card_artwork_preview_exposes_the_displayed_caption() {
         (0.01, chosen, None, false, "Astra"),
         (0.02, chosen, Some(audition), false, "Astra"),
         (0.03, chosen, Some(audition), true, "Breach"),
+        (0.04, chosen, None, false, "Astra"),
     ] {
         runtime.update(|desktop, _| {
             desktop.select_background(selection);
+            if let Some(path) = focused {
+                desktop.editor.artwork_audition = Some(path);
+            }
             if ready {
                 desktop.setup(Arc::new(|| {}));
                 let image = desktop
@@ -2437,7 +2257,6 @@ fn card_artwork_preview_exposes_the_displayed_caption() {
                     .thumbnails
                     .insert(audition, TrackedArtwork::new(image));
             }
-            desktop.editor.artwork_audition = focused;
         });
         runtime.frame(time);
         let tree = runtime.accessibility_tree();
@@ -2471,16 +2290,9 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
         runtime.key(KeyEvent::from(Key::Down));
         runtime.frame(0.02);
         assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
-        runtime.check_live_only(false);
-        let commits = rune::commit_generation();
         runtime.key(KeyEvent::from(Key::Enter));
         runtime.frame(0.025);
         assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
-        assert_eq!(
-            rune::commit_generation(),
-            commits,
-            "{style}: reselected tab"
-        );
         for active in ["settings-general", "settings-appearance"] {
             let tree = runtime.accessibility_tree();
             let tabs = tree

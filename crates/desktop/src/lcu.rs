@@ -446,13 +446,23 @@ mod tests {
             directory_name: String::new(),
         };
         let writing = settings_write.lock().unwrap();
-        let worker = thread::spawn(move || drop(watch));
-        stop.recv().unwrap();
+        let (finished, completion) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            drop(watch);
+            finished.send(()).unwrap();
+        });
+        let timeout = Duration::from_secs(5);
+        stop.recv_timeout(timeout).unwrap();
         assert!(stopping.load(Ordering::Relaxed));
-        assert!(!worker.is_finished());
+        assert_eq!(
+            completion.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout),
+            "watch stopped while a settings write was in flight"
+        );
         drop(writing);
+        // Shutdown must finish without waiting for the result producer to close.
+        completion.recv_timeout(timeout).unwrap();
+        drop(results_sender);
         worker.join().unwrap();
-        // The result producer can still be alive after the watch is gone.
-        assert!(results_sender.send(Map::new()).is_err());
     }
 }

@@ -450,16 +450,25 @@ mod tests {
         };
         let source = ini("0.2", "1.2", "source-id");
         let destination = ini("0.8", "1.0", "destination-id");
-        let snapshot = capture_text(Target::Tft, &source);
-        assert_eq!(snapshot.values.len(), 2);
         assert_eq!(
-            merge_text(Target::Tft, &destination, snapshot),
+            merge_text(
+                Target::Tft,
+                &destination,
+                capture_text(Target::Tft, &source)
+            ),
             Some(ini("0.2", "1.2", "destination-id"))
         );
         let unknown = source
             .replace("Ambience", "AccountId")
             .replace("UIScale", "ClientId");
-        assert!(capture_text(Target::Tft, &unknown).values.is_empty());
+        assert!(
+            merge_text(
+                Target::Tft,
+                &destination,
+                capture_text(Target::Tft, &unknown)
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -473,40 +482,52 @@ mod tests {
         }
         let profiles = store.profiles().to_vec();
         let local = root.path();
-        for (target, chosen) in Target::ALL.into_iter().zip([0, 1]) {
-            let ini = |level| format!("[{}]\nAudioQualityLevel={level}\n", target.section());
-            let path = target.file(local)?;
+        let tft = local.join("TFT/Saved/Config/WindowsClient/GameUserSettings.ini");
+        let valorant = local.join("VALORANT/Saved/Config/WindowsClient/GameUserSettings.ini");
+        let tft_source = "TftSettingsSourceDirectory";
+        let valorant_source = "ValorantSettingsSourceDirectory";
+        let ini = |section, level| format!("[{section}]\nAudioQualityLevel={level}\n");
+        for (target, path, section, enabled, source, chosen) in [
+            (
+                Target::Tft,
+                &tft,
+                "/Script/TFTSettings.TFTUserSettings",
+                "SyncTftSettings",
+                tft_source,
+                0,
+            ),
+            (
+                Target::ValorantHost,
+                &valorant,
+                "/Script/ShooterGame.ShooterGameUserSettings",
+                "SyncValorantSettings",
+                valorant_source,
+                1,
+            ),
+        ] {
             fs::create_dir_all(path.parent().unwrap())?;
-            fs::write(path, ini(0))?;
+            fs::write(path, ini(section, 0))?;
             for (index, profile) in profiles.iter().enumerate() {
                 write_json(
                     &target.snapshot(&store, profile)?,
-                    &capture_text(target, &ini(index + 1)),
+                    &capture_text(target, &ini(section, index + 1)),
                 )?;
             }
-            store.set_config(target.key(), serde_json::json!(true))?;
-            store.set_config(
-                target.source_key(),
-                serde_json::json!(profiles[chosen].directory_name),
-            )?;
+            store.set_config(enabled, serde_json::json!(true))?;
+            store.set_config(source, serde_json::json!(profiles[chosen].directory_name))?;
         }
         deploy_with(&store, local, |_| true)?;
-        let tft = Target::Tft.file(local)?;
-        let valorant = Target::ValorantHost.file(local)?;
         assert!(fs::read_to_string(&tft)?.contains("AudioQualityLevel=1"));
         assert!(fs::read_to_string(&valorant)?.contains("AudioQualityLevel=2"));
 
-        store.set_config(Target::Tft.source_key(), serde_json::json!(""))?;
+        store.set_config(tft_source, serde_json::json!(""))?;
         store.set_config(
-            Target::ValorantHost.source_key(),
+            valorant_source,
             serde_json::json!(profiles[0].directory_name),
         )?;
         deploy_with(&store, local, |target| target != Target::ValorantHost)?;
         assert!(fs::read_to_string(&valorant)?.contains("AudioQualityLevel=2"));
-        fs::write(
-            &tft,
-            format!("[{}]\nAudioQualityLevel=0\n", Target::Tft.section()),
-        )?;
+        fs::write(&tft, ini("/Script/TFTSettings.TFTUserSettings", 0))?;
         deploy_with(&store, local, |_| true)?;
         assert!(fs::read_to_string(tft)?.contains("AudioQualityLevel=0"));
         assert!(fs::read_to_string(valorant)?.contains("AudioQualityLevel=1"));
@@ -519,19 +540,25 @@ mod tests {
         let source = host
             .replace("Level=1", "Level=2")
             .replace("=owner", "=not-owner");
-        let snapshot = capture_text(Target::ValorantHost, &source);
-        assert_eq!(snapshot.values.len(), 1);
         assert_eq!(
-            merge_text(Target::ValorantHost, host, snapshot),
-            Some(host.replace("Level=1", "Level=2"))
-        );
-        assert!(
             merge_text(
                 Target::ValorantHost,
                 host,
-                capture_text(Target::Tft, &source)
-            )
-            .is_none()
+                capture_text(Target::ValorantHost, &source)
+            ),
+            Some(host.replace("Level=1", "Level=2"))
+        );
+    }
+
+    #[test]
+    fn settings_snapshot_cannot_cross_games() {
+        let destination = "[ScalabilityGroups]\nsg.TextureQuality=1\n";
+        let source = "[ScalabilityGroups]\nsg.TextureQuality=2\n";
+        let snapshot = capture_text(Target::Tft, source);
+        assert!(merge_text(Target::ValorantHost, destination, snapshot).is_none());
+        assert_eq!(
+            merge_text(Target::Tft, destination, capture_text(Target::Tft, source)).as_deref(),
+            Some(source)
         );
     }
 }

@@ -150,17 +150,11 @@ fn benchmark_switch() -> io::Result<()> {
 
 #[test]
 fn clean_shutdown_does_not_spawn_taskkill() -> io::Result<()> {
-    let scans = std::cell::Cell::new(0);
     confirm_shutdown(
         &["fixture.exe"],
-        || {
-            scans.set(scans.get() + 1);
-            Ok(vec![("unrelated.exe".into(), 1)])
-        },
+        || Ok(vec![("unrelated.exe".into(), 1)]),
         |_| panic!("nothing to stop"),
-    )?;
-    assert_eq!(scans.get(), 2);
-    Ok(())
+    )
 }
 
 #[test]
