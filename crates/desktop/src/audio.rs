@@ -18,7 +18,28 @@ pub enum Cue {
 }
 
 impl Cue {
-    fn clip(self) -> (&'static [u8], f32) {
+    fn clip(self, style: &str) -> (&'static [u8], f32) {
+        let (select, confirm): (&[u8], &[u8]) = match style {
+            "valorant" => (
+                asset!("sfx/valorant-select.ogg"),
+                asset!("sfx/valorant-confirm.ogg"),
+            ),
+            "tft" => (asset!("sfx/tft-select.ogg"), asset!("sfx/tft-confirm.ogg")),
+            "2xko" => (
+                asset!("sfx/2xko-select.ogg"),
+                asset!("sfx/2xko-confirm.ogg"),
+            ),
+            _ => return self.league_clip(),
+        };
+        match self {
+            Self::Hover | Self::PlayHover => (select, -18.0),
+            Self::Click | Self::Toggle | Self::Cancel => (select, -9.0),
+            Self::Confirm | Self::Navigation => (confirm, -9.0),
+            Self::Error => self.league_clip(),
+        }
+    }
+
+    fn league_clip(self) -> (&'static [u8], f32) {
         match self {
             Self::Click => (asset!("sfx/lol_click_gold.ogg"), -8.0),
             Self::Hover => (asset!("sfx/lol_hover_generic.ogg"), -12.0),
@@ -39,7 +60,7 @@ pub struct Audio {
 }
 
 impl Audio {
-    pub fn play(&mut self, cue: Cue) {
+    pub fn play(&mut self, cue: Cue, style: &str) {
         if matches!(cue, Cue::Hover | Cue::PlayHover) {
             let now = Instant::now();
             if self
@@ -59,7 +80,7 @@ impl Audio {
                 });
         }
         let Some(output) = &self.output else { return };
-        let (bytes, db) = cue.clip();
+        let (bytes, db) = cue.clip(style);
         if let Ok(source) = Decoder::new_vorbis(Cursor::new(bytes)) {
             let player = Player::connect_new(output.mixer());
             player.set_volume(10.0_f32.powf(db / 20.0));
@@ -74,23 +95,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_themes_have_distinct_cues() -> Result<(), Box<dyn std::error::Error>> {
+        let mut clips = std::collections::HashSet::new();
+        for style in ["league_client", "valorant", "tft", "2xko"] {
+            for cue in [Cue::Click, Cue::Confirm] {
+                let (clip, _) = cue.clip(style);
+                let samples: Vec<_> = Decoder::new_vorbis(Cursor::new(clip))?
+                    .map(f32::to_bits)
+                    .collect();
+                assert!(clips.insert(samples), "reused game cue: {style}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn embedded_cues_decode_as_vorbis() {
-        for cue in [
-            Cue::Click,
-            Cue::Hover,
-            Cue::PlayHover,
-            Cue::Navigation,
-            Cue::Toggle,
-            Cue::Cancel,
-            Cue::Confirm,
-            Cue::Error,
-        ] {
-            let (clip, _) = cue.clip();
-            assert!(
-                Decoder::new_vorbis(Cursor::new(clip))
-                    .unwrap()
-                    .any(|sample| sample != 0.0)
-            );
+        for style in ["league_client", "valorant", "tft", "2xko", "clean", "fancy"] {
+            for cue in [
+                Cue::Click,
+                Cue::Hover,
+                Cue::PlayHover,
+                Cue::Navigation,
+                Cue::Toggle,
+                Cue::Cancel,
+                Cue::Confirm,
+                Cue::Error,
+            ] {
+                let (clip, _) = cue.clip(style);
+                assert!(
+                    Decoder::new_vorbis(Cursor::new(clip))
+                        .unwrap()
+                        .any(|sample| sample != 0.0),
+                    "silent {style} cue"
+                );
+            }
         }
     }
 }

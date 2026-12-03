@@ -27,12 +27,19 @@ Create a profile and log in once on the Riot Client with "Stay signed in" checke
 ## Profile backgrounds
 
 The account editor shows how your selected image will crop on a card. Browse
-League of Legends, VALORANT, or Teamfight Tactics for 16 featured images each,
-or find the older League images under League Archive. In the **2XKO** tab,
-choose a folder with your own artwork. The picker shows up to 16 valid images
-in filename order (PNG, JPEG, WebP or SVG, up to 16 MiB each). Saving an
-account copies its selected image into app data, so the original folder can move.
-You can also upload a single image directly.
+four built-in tabs: League of Legends (classic art and skin splashes), VALORANT
+(every agent), Teamfight Tactics (Sets 1–19 and the seven mid-sets), and 2XKO
+(character and duo wallpapers). You can still upload a PNG, JPEG, WebP or SVG
+up to 16 MiB from any tab. Saving the account copies that image into app data.
+Existing backgrounds from the old 2XKO folder picker still work; use **Upload
+image** to add another.
+
+Use Left or Right to move between gallery tabs and Enter to open one. Press
+Enter on the card preview to jump to the selected artwork, even if it is in
+another tab. With a
+default or uploaded image, the preview jumps to the first tile in the open tab.
+Use the arrow keys to move between tiles, Home or End to jump to the first or
+last tile, and Enter to select it.
 
 See the [preset artwork credits](crates/desktop/assets/backgrounds/profiles_bg/SOURCES.md).
 For more options, Riot publishes images on its
@@ -42,8 +49,17 @@ and [VALORANT media](https://playvalorant.com/en-us/media/) pages.
 ## Appearance and language
 
 In **Settings → Appearance**, the League, VALORANT, Teamfight Tactics and 2XKO
-interface themes each have dark and light modes. The theme does not change
-the artwork or launch channel of any account.
+interface themes have their own layouts, controls and sound cues, with dark and
+light modes. Select a theme card to preview it live. **Settings → General → App
+audio** turns the cues off. Changing themes does not change an account’s artwork
+or launch channel. The VALORANT, TFT and 2XKO cues use clips from
+[Kenney's CC0 UI SFX set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks):
+
+| Theme | Select | Confirm |
+| --- | --- | --- |
+| VALORANT | `switch12.wav` | `switch3.wav` |
+| Teamfight Tactics | `rollover2.wav` | `switch33.wav` |
+| 2XKO | `click3.wav` | `switch23.wav` |
 
 Choose the interface language in the same settings tab. English, Brazilian
 Portuguese, Spanish (Spain), Simplified Chinese, Korean and Vietnamese are

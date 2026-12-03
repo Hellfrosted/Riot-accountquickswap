@@ -10,6 +10,14 @@ use std::borrow::Cow;
 mod settings;
 pub(crate) use settings::SettingsTab;
 
+fn selected_accent(s: &Desktop) -> (&'static str, &'static str) {
+    let configured = s.config("AccentColor");
+    ACCENTS
+        .into_iter()
+        .find(|(key, _)| configured.as_str() == Some(*key))
+        .unwrap_or(ACCENTS[0])
+}
+
 const ACCENTS: [(&str, &str); 10] = [
     ("white", "#f0e6d2"),
     ("gold", "#c8aa6e"),
@@ -23,7 +31,29 @@ const ACCENTS: [(&str, &str); 10] = [
     ("gray", "#858b95"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Skin {
+    League,
+    Valorant,
+    Tft,
+    TwoXko,
+    Neutral,
+}
+
+impl Skin {
+    fn from_style(style: &str) -> Self {
+        match style {
+            "league_client" => Self::League,
+            "valorant" => Self::Valorant,
+            "tft" => Self::Tft,
+            "2xko" => Self::TwoXko,
+            _ => Self::Neutral,
+        }
+    }
+}
+
 struct Theme {
+    skin: Skin,
     background: Color,
     rail: Color,
     panel: Color,
@@ -32,7 +62,6 @@ struct Theme {
     muted: Color,
     accent: Color,
     danger: Color,
-    league: bool,
     light: bool,
     fancy: bool,
     scale: f32,
@@ -41,6 +70,44 @@ struct Theme {
 
 fn color(value: &str) -> Color {
     rune::color::hex(value).expect("valid palette color")
+}
+
+#[cfg(test)]
+#[test]
+fn game_theme_palettes_keep_text_and_edges_distinguishable() {
+    fn luminance(color: Color) -> f32 {
+        // Rune stores RGB channels in linear sRGB.
+        0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+    }
+
+    let mut desktop = Desktop::open_mode(true);
+    for mode in ["light", "dark"] {
+        desktop.set_config("ThemeMode", json!(mode));
+        for style in ["league_client", "valorant", "tft", "2xko"] {
+            let theme = Theme::for_style(&desktop, style);
+            assert_eq!(theme.light, mode == "light");
+            for (surface_name, surface) in [
+                ("background", theme.background),
+                ("rail", theme.rail),
+                ("panel", theme.panel),
+            ] {
+                let bg = luminance(surface);
+                for (name, color, minimum) in [
+                    ("foreground", theme.foreground, 4.5),
+                    ("muted", theme.muted, 4.5),
+                    ("accent", theme.accent, 4.5),
+                    ("edge", theme.edge, 3.0),
+                ] {
+                    let fg = luminance(color);
+                    let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                    assert!(
+                        ratio >= minimum,
+                        "{style}/{mode} {name} on {surface_name}: {ratio:.2}:1 < {minimum}:1"
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn ui_style(s: &Desktop) -> &str {
@@ -68,38 +135,37 @@ pub(crate) fn color_scheme(s: &Desktop) -> rune::ColorScheme {
 
 impl Theme {
     fn new(s: &Desktop) -> Self {
-        let style = ui_style(s);
-        let league = style == "league_client";
-        let accent = s.config("AccentColor").as_str().unwrap_or("white");
-        let accent = ACCENTS
-            .iter()
-            .find(|(key, _)| *key == accent)
-            .map_or(ACCENTS[0].1, |item| item.1);
-        let light = light_theme(s);
+        Self::for_style(s, ui_style(s))
+    }
+
+    fn for_style(s: &Desktop, style: &str) -> Self {
+        let skin = Skin::from_style(style);
+        let (_, accent) = selected_accent(s);
+        let light = game_theme(style) && s.config("ThemeMode").as_str() == Some("light");
         let [background, rail, panel, edge, foreground, muted, accent] = match (style, light) {
             ("league_client", false) => [
-                "#010a13", "#060f1c", "#0b1927", "#665437", "#f0e6d2", "#a09b8c", "#c8aa6e",
+                "#010a13", "#060f1c", "#0b1927", "#746349", "#f0e6d2", "#a09b8c", "#c8aa6e",
             ],
             ("league_client", true) => [
-                "#eee8da", "#f7f2e7", "#fffaf0", "#ad9874", "#192b36", "#57554c", "#76541d",
+                "#eee8da", "#f7f2e7", "#fffaf0", "#938163", "#192b36", "#57554c", "#76541d",
             ],
             ("valorant", false) => [
-                "#0c141c", "#111d28", "#172530", "#4f6070", "#f7f0e8", "#b2bcc4", "#ff6877",
+                "#0c141c", "#111d28", "#172530", "#61707e", "#f7f0e8", "#b2bcc4", "#ff6877",
             ],
             ("valorant", true) => [
-                "#e9e5de", "#f4efe8", "#fffaf4", "#a78e8c", "#172532", "#505962", "#aa253a",
+                "#e9e5de", "#f4efe8", "#fffaf4", "#937d7b", "#172532", "#505962", "#aa253a",
             ],
             ("tft", false) => [
-                "#150f25", "#201736", "#2b2045", "#644f87", "#faf0ff", "#c3b6d7", "#dfb5ff",
+                "#081b23", "#102a35", "#153745", "#5f8290", "#eefaff", "#b4cfd7", "#80ddff",
             ],
             ("tft", true) => [
-                "#f1e9fa", "#faf2ff", "#fffbff", "#a58abf", "#2c1746", "#635073", "#713d9d",
+                "#deeff1", "#ecf9f8", "#f7ffff", "#718b92", "#163440", "#405e67", "#01648b",
             ],
             ("2xko", false) => [
-                "#101413", "#191f1a", "#232b22", "#5b6b4d", "#f5f6e7", "#b8c1ad", "#d1f45c",
+                "#151617", "#202123", "#252729", "#6e7270", "#f8f9ef", "#bcc4bc", "#d5f74e",
             ],
             ("2xko", true) => [
-                "#e8ecdc", "#f1f4e8", "#fafbf3", "#87966f", "#23291b", "#536149", "#426000",
+                "#e8ecdc", "#f1f4e8", "#fafbf3", "#7c8a66", "#23291b", "#536149", "#426000",
             ],
             _ => [
                 "#080808", "#141414", "#191919", "#343434", "#f7f7f7", "#a9a9a9", accent,
@@ -107,6 +173,7 @@ impl Theme {
         }
         .map(color);
         Self {
+            skin,
             background,
             rail,
             panel,
@@ -115,7 +182,6 @@ impl Theme {
             muted,
             accent,
             danger: color(if light { "#a92c36" } else { "#c4776b" }),
-            league,
             light,
             fancy: style == "fancy",
             scale: s
@@ -128,11 +194,30 @@ impl Theme {
     }
 
     fn title(&self, size: f32) -> TextStyle {
-        TextStyle::new(size * self.scale, 700.0).family(Family::Named(if self.league {
-            "Beaufort for LOL"
-        } else {
-            "Raleway"
-        }))
+        let (weight, family) = match self.skin {
+            Skin::League => (700.0, "Beaufort for LOL"),
+            Skin::Valorant => (800.0, "Spiegel"),
+            Skin::Tft | Skin::Neutral => (700.0, "Raleway"),
+            Skin::TwoXko => (900.0, "Segoe UI Black"),
+        };
+        TextStyle::new(size * self.scale, weight).family(Family::Named(family))
+    }
+
+    fn radius(&self) -> f32 {
+        match self.skin {
+            Skin::League | Skin::Valorant | Skin::TwoXko => 0.0,
+            Skin::Tft => 12.0,
+            Skin::Neutral => 4.0,
+        }
+    }
+
+    fn panel(&self, view: El) -> El {
+        let view = view.fill(self.panel).radius(self.radius());
+        match self.skin {
+            Skin::Valorant => view.border_sides([0.0, 0.0, 1.0, 3.0], self.edge),
+            Skin::TwoXko => view.border_sides([3.0, 0.0, 0.0, 0.0], self.edge),
+            _ => view.border(1.0, self.edge),
+        }
     }
 
     fn tr(&self, id: &str) -> Cow<'static, str> {
@@ -163,7 +248,8 @@ fn button(key: impl Into<String>, title: &str, t: &Theme) -> El {
 }
 
 fn labeled_button(key: impl Into<String>, title: impl Into<String>, t: &Theme) -> El {
-    el().key(key.into())
+    let button = el()
+        .key(key.into())
         .role("button")
         .label(title.into())
         .focusable(true)
@@ -171,13 +257,11 @@ fn labeled_button(key: impl Into<String>, title: impl Into<String>, t: &Theme) -
         .min_w(36.0)
         .padding(8.0)
         .center()
-        .fill(t.panel)
-        .border(1.0, t.edge)
-        .radius(if t.league { 0.0 } else { 4.0 })
         .hover_fill(t.accent.alpha(0.19))
         .hover_border(t.accent)
         .motion(motion::SNAPPY)
-        .on_hover(|s: &mut Desktop| s.play(Cue::Hover))
+        .on_hover(|s: &mut Desktop| s.play(Cue::Hover));
+    t.panel(button)
 }
 
 fn action(title: &str, t: &Theme, run: impl Fn(&mut Desktop) + 'static) -> El {
@@ -187,111 +271,256 @@ fn action(title: &str, t: &Theme, run: impl Fn(&mut Desktop) + 'static) -> El {
 }
 
 fn heading(title: &str, t: &Theme) -> El {
-    col()
-        .gap(8.0)
-        .child(text(t.tr(title)).font(t.title(36.0)).color(t.foreground))
-        .child(el().size(52.0, 2.0).fill(t.accent))
+    let name = t.tr(title);
+    let name = if matches!(t.skin, Skin::Valorant | Skin::TwoXko) {
+        Cow::Owned(name.to_uppercase())
+    } else {
+        name
+    };
+    let label = text(name).font(t.title(36.0)).color(t.foreground).wrap();
+    match t.skin {
+        Skin::Valorant => row()
+            .items_center()
+            .gap(12.0)
+            .child(el().size(4.0, 30.0).fill(t.accent))
+            .child(label),
+        Skin::Tft => row()
+            .items_center()
+            .gap(12.0)
+            .child(
+                el().size(13.0, 13.0)
+                    .border(2.0, t.accent)
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            )
+            .child(label),
+        Skin::TwoXko => row()
+            .items_center()
+            .gap(12.0)
+            .child(el().size(24.0, 7.0).fill(t.accent).rotate(-0.35))
+            .child(label)
+            .child(el().grow(1.0).h(4.0).fill(t.edge)),
+        _ => col()
+            .gap(8.0)
+            .child(label)
+            .child(el().size(52.0, 2.0).fill(t.accent)),
+    }
 }
 
 fn primary(key: impl Into<String>, title: &str, t: &Theme) -> El {
-    button(key, title, t)
-        .gradient(t.accent.alpha(0.24), t.panel)
-        .border(1.0, t.accent)
-        .hover_fill(t.accent.alpha(0.33))
+    let button = button(key, title, t).border(1.0, t.accent);
+    match t.skin {
+        Skin::Valorant | Skin::TwoXko => button.fill(t.accent).hover_fill(t.accent.alpha(0.83)),
+        Skin::Tft => button
+            .gradient(t.accent.alpha(0.42), t.rail)
+            .hover_fill(t.accent.alpha(0.32)),
+        _ => button
+            .gradient(t.accent.alpha(0.24), t.panel)
+            .hover_fill(t.accent.alpha(0.33)),
+    }
+}
+
+fn primary_ink(t: &Theme) -> Color {
+    match t.skin {
+        Skin::Valorant if t.light => Color::WHITE,
+        Skin::Valorant => color("#1b1217"),
+        Skin::TwoXko if t.light => Color::WHITE,
+        Skin::TwoXko => color("#161814"),
+        _ => t.foreground,
+    }
 }
 
 fn navigation(s: &Desktop, t: &Theme) -> El {
+    let wordmark = text("Riot Switcher")
+        .font(t.title(18.0))
+        .color(t.accent)
+        .wrap();
     let brand = row()
-        .gap(10.0)
+        .gap(8.0)
         .items_center()
         .children(s.assets.as_ref().map(|a| {
-            let logo = picture(&a.logo, SurfaceFit::Fit).size(36.0, 36.0);
+            let logo = picture(&a.logo, SurfaceFit::Fit).size(32.0, 32.0);
             if t.light {
                 logo.pixels_tint(t.foreground)
             } else {
                 logo
             }
         }))
-        .child(text("Riot Switcher").font(t.title(20.0)).color(t.accent));
+        .child(if t.skin == Skin::Tft {
+            wordmark.grow(1.0).min_w(0.0)
+        } else {
+            wordmark
+        });
+    let add = primary("add-account", "add-account", t)
+        .press_on_return()
+        .checked(s.page == Page::Editor)
+        .child(t.label("add-account", 15.0, primary_ink(t)).wrap())
+        .on_press_tx(|s: &mut Desktop, tx| {
+            s.show(Page::Editor);
+            if s.page == Page::Editor && tx.focus_visible() {
+                tx.focus("account-name", true);
+            }
+            tx.instant();
+        });
     let links =
         [(Page::Accounts, "accounts"), (Page::Settings, "settings")].map(|(page, title)| {
             let active = s.page == page;
-            button(title, title, t)
+            let ink = if active { t.accent } else { t.muted };
+            let link = button(title, title, t)
+                .press_on_return()
                 .checked(active)
-                .h(44.0 + (t.scale - 1.0) * 16.0)
-                .fill(if active {
-                    t.accent.alpha(0.09)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .border_sides(
-                    [0.0, 0.0, 2.0, 0.0],
-                    if active { t.accent } else { Color::TRANSPARENT },
-                )
-                .child(t.label(title, 16.0, if active { t.foreground } else { t.muted }))
+                .fill(t.accent.alpha(if active { 0.12 } else { 0.0 }))
+                .child(text(t.tr(title)).font(t.title(15.0)).color(ink).wrap())
                 .on_press_tx(move |s: &mut Desktop, tx| {
                     s.show(page);
                     tx.instant();
-                })
+                });
+            match t.skin {
+                Skin::Tft => link.w_full().justify_start().border(1.0, ink.alpha(0.5)),
+                Skin::Valorant => link.border_sides([2.0, 0.0, 0.0, 0.0], ink),
+                Skin::TwoXko => link
+                    .border_sides([0.0, 0.0, 0.0, 3.0], ink)
+                    .pl(13.0)
+                    .pr(13.0),
+                _ => link.border_sides(
+                    [0.0, 0.0, 2.0, 0.0],
+                    if active { ink } else { Color::TRANSPARENT },
+                ),
+            }
         });
-    row()
-        .w_full()
-        .padding(12.0)
-        .gap(18.0)
-        .items_center()
-        .fill(t.rail)
-        .border_sides([2.0, 0.0, 1.0, 0.0], t.edge)
-        .child(brand)
-        .child(el().grow(1.0))
-        .children(links)
-        .child(
-            primary("add-account", "add-account", t)
-                .checked(s.page == Page::Editor)
-                .child(t.label("add-account", 16.0, t.foreground))
-                .on_press_tx(|s: &mut Desktop, tx| {
-                    s.show(Page::Editor);
-                    tx.instant();
-                }),
-        )
+    match t.skin {
+        Skin::Tft => col()
+            .w(163.0 + 58.0 * (t.scale - 1.0))
+            .min_w(163.0 + 58.0 * (t.scale - 1.0))
+            .h_full()
+            .gap(12.0)
+            .padding(12.0)
+            .fill(t.rail)
+            .border_sides([0.0, 1.0, 0.0, 0.0], t.edge)
+            .child(brand)
+            .children(links)
+            .child(el().grow(1.0))
+            .child(add.w_full().min_h(46.0)),
+        _ => {
+            let bar = row()
+                .w_full()
+                .padding(10.0)
+                .gap(10.0)
+                .items_center()
+                .fill(t.rail)
+                .child(brand);
+            match t.skin {
+                Skin::Valorant => bar
+                    .border_sides([0.0, 0.0, 1.0, 0.0], t.edge)
+                    .child(el().grow(1.0))
+                    .children(links)
+                    .child(el().grow(1.0))
+                    .child(add),
+                Skin::TwoXko => bar
+                    .border_sides([0.0, 0.0, 3.0, 0.0], t.accent)
+                    .children(links)
+                    .child(el().grow(1.0))
+                    .child(add),
+                _ => bar
+                    .border_sides([2.0, 0.0, 1.0, 0.0], t.edge)
+                    .child(add)
+                    .children(links),
+            }
+        }
+    }
 }
-
 fn card_art_size(t: &Theme) -> (f32, f32) {
+    let (width, height) = match t.skin {
+        Skin::Valorant => (190.0, 218.0),
+        Skin::Tft => (226.0, 150.0),
+        Skin::TwoXko => (287.0, 128.0),
+        _ => (254.0, 106.0),
+    };
     (
-        254.0 + (t.scale - 1.0) * 106.0,
-        106.0 + (t.scale - 1.0) * 12.0,
+        width + (t.scale - 1.0) * 106.0,
+        height + (t.scale - 1.0) * 24.0,
     )
 }
 
 fn card_art(image: Option<&Image>, name: &str, pbe: bool, t: &Theme) -> El {
-    let channel_color = if pbe && t.league && !t.light {
+    let channel = if pbe { "pbe" } else { "live" };
+    let channel_color = if pbe && t.skin == Skin::League && !t.light {
         color("#92d6db")
     } else {
         t.accent
     };
-    el().w_full()
-        .clip_rounded(0.0)
+    let art = el()
+        .w_full()
+        .clip_rounded(t.radius())
         .gradient(t.rail, t.panel)
         .children(image.map(|image| {
             picture(image, SurfaceFit::Fill).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        }))
-        .child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
-        )
-        .child(
-            text(name)
-                .pin(Some(10.0), None, Some(10.0), Some(8.0))
-                .font(t.title(18.0))
-                .color(Color::WHITE)
-                .truncate(),
-        )
-        .child(
-            el().absolute(10.0, 10.0)
-                .padding(5.0)
-                .fill(t.background)
-                .border(1.0, channel_color.alpha(0.65))
-                .child(t.label(if pbe { "pbe" } else { "live" }, 12.0, channel_color)),
-        )
+        }));
+    let name = text(name).font(t.title(18.0)).truncate();
+    let badge = t.label(channel, 12.0, channel_color);
+    match t.skin {
+        Skin::Tft => art.child(
+            row()
+                .pin(Some(8.0), None, Some(8.0), Some(8.0))
+                .items_center()
+                .padding(8.0)
+                .gap(8.0)
+                .radius(8.0)
+                .fill(t.rail)
+                .border(1.0, t.accent)
+                .child(name.color(t.foreground).grow(1.0).min_w(0.0))
+                .child(badge),
+        ),
+        Skin::Valorant => art
+            .child(
+                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                    .w(3.0)
+                    .fill(t.accent),
+            )
+            .child(
+                col()
+                    .pin(Some(3.0), None, Some(0.0), Some(0.0))
+                    .padding(8.0)
+                    .gap(2.0)
+                    .fill(t.rail)
+                    .border_sides([1.0, 0.0, 0.0, 0.0], t.accent)
+                    .child(badge)
+                    .child(name.color(t.foreground)),
+            ),
+        Skin::TwoXko => art
+            .child(
+                el().pin(None, Some(-22.0), Some(27.0), Some(-12.0))
+                    .w(8.0)
+                    .rotate(0.30)
+                    .fill(t.accent.alpha(0.78)),
+            )
+            .child(
+                row()
+                    .pin(Some(0.0), None, Some(24.0), Some(0.0))
+                    .padding(8.0)
+                    .gap(7.0)
+                    .items_center()
+                    .fill(t.background)
+                    .border_sides([3.0, 0.0, 0.0, 0.0], t.accent)
+                    .child(name.color(t.foreground).grow(1.0).min_w(0.0))
+                    .child(badge),
+            ),
+        _ => art
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
+            )
+            .child(
+                name.pin(Some(10.0), None, Some(10.0), Some(8.0))
+                    .color(Color::WHITE),
+            )
+            .child(
+                el().absolute(10.0, 10.0)
+                    .padding(5.0)
+                    .fill(t.background)
+                    .border(1.0, channel_color.alpha(0.65))
+                    .child(badge),
+            ),
+    }
 }
 
 fn accounts(s: &Desktop, t: &Theme) -> El {
@@ -322,8 +551,7 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             let selected = s.selected == Some(index) || s.drop_target == Some(index);
             let pbe = profile.is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
             let image = s
-                .wallpapers
-                .get(&profile.custom_background_image)
+                .ready_wallpaper(&profile.custom_background_image)
                 .or_else(|| s.assets.as_ref().map(|assets| &assets.default_background));
             let footer_height = 52.0 + (t.scale - 1.0) * 24.0;
             let (card_width, art_height) = card_art_size(t);
@@ -333,7 +561,7 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
                 .key(format!("profile-{}", profile.directory_name))
                 .size(card_width, art_height + footer_height)
                 .fill(t.panel)
-                .clip_rounded(if t.league { 0.0 } else { 4.0 })
+                .clip_rounded(t.radius())
                 .border(1.0, if active || selected { t.accent } else { t.edge })
                 .hover_border(t.accent)
                 .motion(motion::SNAPPY)
@@ -356,6 +584,7 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
                     FluentArgs::from_iter([("name", profile.display_name())]),
                 ))
                 .focusable(true)
+                .press_on_return()
                 .on_hover(|s: &mut Desktop| s.play(Cue::Hover))
                 .on_press(move |s: &mut Desktop| {
                     s.selected = if s.selected == Some(index) {
@@ -415,11 +644,12 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
                 .assets
                 .as_ref()
                 .map(|a| if active { &a.stop } else { &a.play });
+            let ink = primary_ink(t);
             let play = image.map_or_else(
-                || t.raw(if active { "■" } else { "▷" }, 15.0, t.accent),
+                || t.raw(if active { "■" } else { "▷" }, 15.0, ink),
                 |icon| {
                     picture(icon, SurfaceFit::Fit)
-                        .pixels_tint(t.accent)
+                        .pixels_tint(ink)
                         .size(14.0, 14.0)
                 },
             );
@@ -437,7 +667,7 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             .on_hover(|s: &mut Desktop| s.play(Cue::PlayHover))
             .child(
                 row().gap(5.0).items_center().child(play).child(
-                    t.label(if active { "stop" } else { "play" }, 14.0, t.foreground)
+                    t.label(if active { "stop" } else { "play" }, 14.0, ink)
                         .truncate(),
                 ),
             )
@@ -462,9 +692,13 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
             .items_center()
             .child(
                 button("edit", "edit", t)
+                    .press_on_return()
                     .child(t.label("edit", 15.0, t.foreground))
                     .on_press_tx(move |s: &mut Desktop, tx| {
                         s.edit(Some(index));
+                        if s.page == Page::Editor && tx.focus_visible() {
+                            tx.focus("account-name", true);
+                        }
                         tx.instant();
                     }),
             )
@@ -538,9 +772,20 @@ fn input(
     if single { field.single_line() } else { field }
 }
 
-fn choice(title: &str, selected: bool, t: &Theme, set: impl Fn(&mut Desktop) + 'static) -> El {
-    action(title, t, set)
-        .checked(selected)
+fn choice(title: &str, selected: bool, t: &Theme) -> El {
+    styled_choice(title, selected, t).checked(selected)
+}
+
+fn radio_choice(title: &str, selected: bool, t: &Theme) -> El {
+    styled_choice(title, selected, t)
+        .role("radio")
+        .focus_selected(selected)
+}
+
+fn styled_choice(title: &str, selected: bool, t: &Theme) -> El {
+    button(title, title, t)
+        .press_on_return()
+        .child(t.label(title, 15.0, t.foreground).shrink().wrap())
         .border(1.0, if selected { t.accent } else { t.edge })
         .fill(if selected {
             t.accent.alpha(0.14)
@@ -557,103 +802,98 @@ fn preset_title(path: &str, t: &Theme) -> Cow<'static, str> {
             FluentArgs::from_iter([("number", name)]),
         )
     } else {
-        Cow::Owned(name)
+        name
     }
 }
 
 fn background_preview(s: &Desktop, name: &str, t: &Theme) -> El {
     let background = s.editor.profile.custom_background_image.as_str();
-    let preset = assets::PRESETS
-        .iter()
-        .position(|(path, _)| *path == background);
-    let saved = s.wallpapers.get(background);
+    let saved = s.ready_wallpaper(background);
     let default = s.assets.as_ref().map(|assets| &assets.default_background);
-    let (image, title) = if let Some(upload) = &s.editor.upload {
-        let title = if s.editor.gallery == assets::Gallery::TwoXko {
-            upload
-                .source
-                .file_stem()
-                .map(|name| Cow::Owned(name.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| t.tr("uploaded-image"))
-        } else {
-            t.tr("uploaded-image")
-        };
-        (Some(&upload.preview), title)
-    } else if let Some(index) = preset {
+    let audition = s
+        .editor
+        .artwork_audition
+        .filter(|path| *path != background || s.editor.upload.is_some())
+        .and_then(|path| s.ready_thumbnail(path).map(|image| (path, image)));
+    let (image, title) = if let Some((path, image)) = audition {
+        (Some(image), preset_title(path, t))
+    } else if let Some(upload) = &s.editor.upload {
+        (Some(&upload.preview), t.tr("uploaded-image"))
+    } else if assets::Gallery::for_preset(background).is_some() {
         let image = s
             .editor
             .preset_preview
             .as_ref()
-            .filter(|image| image.is_ready())
+            .and_then(|artwork| artwork.drawable())
             .or(saved)
-            .or_else(|| s.thumbnails.get(index));
+            .or_else(|| s.ready_thumbnail(background));
         (image, preset_title(background, t))
-    } else if let Some(image) = saved.filter(|image| image.is_ready()) {
+    } else if let Some(image) = saved {
         (Some(image), t.tr("uploaded-image"))
     } else {
         (default, t.tr("default-image"))
     };
-    let (image, title) = s
-        .editor
-        .artwork_audition
-        .as_ref()
-        .map_or((image, title), |(image, title)| {
-            (Some(image), Cow::Borrowed(title.as_str()))
-        });
     let (width, height) = card_art_size(t);
     let pbe = s
         .editor
         .profile
         .is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .child(
-                    text(t.tr("card-preview"))
-                        .font(t.title(17.0))
-                        .color(t.accent),
-                )
-                .child(
-                    t.raw(title, 14.0, t.foreground)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate(),
-                ),
-        )
-        .child(
-            card_art(image, name, pbe, t)
-                .key("background-preview")
-                .max_w(width - 2.0)
-                .aspect_ratio((width - 2.0) / height)
-                .self_center()
-                .role("button")
-                .label(t.tr("choose-an-account-background"))
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(|s: &mut Desktop, tx| {
-                    let group = s.editor.gallery;
-                    if group == assets::Gallery::TwoXko && s.two_xko_artwork.is_empty() {
-                        tx.focus("choose-2xko-folder", true);
-                    } else {
-                        tx.focus("artwork-grid", true);
-                    }
-                }),
-        )
+    let heading = text(t.tr("card-preview"))
+        .font(t.title(17.0))
+        .color(t.accent);
+    let caption_title = t.raw(title.as_ref(), 14.0, t.foreground).wrap();
+    let caption = if t.scale >= 1.5 {
+        col()
+            .w_full()
+            .gap(2.0)
+            .child(heading.w_full().wrap())
+            .child(caption_title.w_full())
+    } else {
+        row()
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(heading.shrink().wrap())
+            .child(caption_title.grow(1.0).min_w(96.0 * t.scale))
+    };
+    col().w_full().gap(6.0).child(caption).child(
+        card_art(image, name, pbe, t)
+            .key("background-preview")
+            .max_w(width - 2.0)
+            .aspect_ratio((width - 2.0) / height)
+            .self_center()
+            .role("button")
+            .label(t.tr("choose-an-account-background"))
+            .description(title)
+            .focusable(true)
+            .press_on_return()
+            .cursor(rune::Cursor::Pointer)
+            .on_press_tx(|s: &mut Desktop, tx| {
+                let selected = if s.editor.upload.is_none() {
+                    assets::Gallery::find_preset(&s.editor.profile.custom_background_image)
+                } else {
+                    None
+                };
+                let target = selected.or_else(|| {
+                    let gallery = s.editor.gallery;
+                    gallery.presets().next().map(|path| (gallery, path))
+                });
+                if let Some((gallery, path)) = target {
+                    s.show_gallery(gallery);
+                    tx.focus(path, true);
+                    tx.scroll_into_view_in("background-gallery", path);
+                }
+            }),
+    )
 }
 
-const ARTWORK_COLUMNS: usize = 4;
-
-fn artwork_grid(tiles: impl IntoIterator<Item = (String, El)>) -> El {
+fn artwork_grid(columns: usize, tiles: impl IntoIterator<Item = (&'static str, El)>) -> El {
     let (keys, elements): (Vec<_>, Vec<_>) = tiles.into_iter().unzip();
     col()
         .key("artwork-grid")
+        .focus_group()
         .w_full()
-        .equal_columns(ARTWORK_COLUMNS)
+        .equal_columns(columns)
         .gap(8.0)
         .on_focus_within_change(|s: &mut Desktop, inside, _| {
             if !inside {
@@ -661,24 +901,27 @@ fn artwork_grid(tiles: impl IntoIterator<Item = (String, El)>) -> El {
             }
         })
         .on_key(move |_: &mut Desktop, event, tx| {
-            let Some(index) = keys
-                .iter()
-                .position(|key| Some(key.as_str()) == tx.focused())
-            else {
+            let Some(index) = keys.iter().position(|&key| Some(key) == tx.focused()) else {
                 return false;
             };
+            let column = index % columns;
             let next = match event.key {
-                Key::Left => index.checked_sub(1),
-                Key::Right => Some(index + 1),
-                Key::Up => index.checked_sub(ARTWORK_COLUMNS),
-                Key::Down => Some(index + ARTWORK_COLUMNS),
+                Key::Left => (column > 0).then(|| index - 1),
+                Key::Right => (column + 1 < columns).then_some(index + 1),
+                Key::Up => index.checked_sub(columns),
+                Key::Down if index - column + columns < keys.len() => {
+                    Some((index + columns).min(keys.len() - 1))
+                }
+                Key::Down => None,
                 Key::Home => Some(0),
                 Key::End => keys.len().checked_sub(1),
                 _ => return false,
             };
-            if let Some(key) = next.and_then(|index| keys.get(index)) {
-                tx.focus(key.clone(), true);
-                tx.scroll_into_view_in("background-gallery", key.clone());
+            if let Some(&key) = next.and_then(|index| keys.get(index)) {
+                tx.focus(key, true);
+                tx.scroll_into_view_in("background-gallery", key);
+            } else {
+                tx.live_only();
             }
             true
         })
@@ -686,20 +929,27 @@ fn artwork_grid(tiles: impl IntoIterator<Item = (String, El)>) -> El {
 }
 
 fn artwork_tile(
-    key: impl Into<String>,
-    title: impl Into<String>,
-    image: &Image,
+    path: &'static str,
+    title: Cow<'static, str>,
+    image: Option<&Image>,
     selected: bool,
     t: &Theme,
-    select: impl Fn(&mut Desktop) + Clone + 'static,
-) -> (String, El) {
-    let key = key.into();
-    let title = title.into();
-    let preview = (image.clone(), title.clone());
-    let mut tile = picture(image, SurfaceFit::Fill)
+) -> (&'static str, El) {
+    let mut tile = image
+        .map_or_else(el, |image| picture(image, SurfaceFit::Fit))
+        .fill(t.rail)
         .w_full()
-        .aspect_ratio(2.25)
-        .clip_rounded(0.0);
+        .aspect_ratio(16.0 / 9.0)
+        .clip_rounded(0.0)
+        .on_visible(move |s: &mut Desktop, visible, tx| {
+            if !visible
+                || s.request_thumbnail(path)
+                    .and_then(|artwork| artwork.drawable())
+                    .is_none()
+            {
+                tx.live_only();
+            }
+        });
     if selected {
         tile = tile.child(
             el().absolute(4.0, 4.0)
@@ -708,14 +958,18 @@ fn artwork_tile(
                 .child(t.raw("✓", 14.0, t.accent)),
         );
     }
-    let activate = select.clone();
-    let tile = labeled_button(key.clone(), &title, t)
+    let tile = labeled_button(path, title.as_ref(), t)
+        .focus_selected(selected)
         .checked(selected)
-        .on_press(select)
+        .on_press_tx(move |s: &mut Desktop, tx| {
+            if !s.select_background(path) {
+                tx.live_only();
+            }
+        })
         .on_key(move |s: &mut Desktop, event, tx| {
             if event.key == Key::Enter || matches!(&event.key, Key::Text(text) if text == " ") {
-                if !tx.key_repeat() {
-                    activate(s);
+                if tx.key_repeat() || !s.select_background(path) {
+                    tx.live_only();
                 }
                 true
             } else {
@@ -724,7 +978,10 @@ fn artwork_tile(
         })
         .on_focus_change(move |s: &mut Desktop, focused, _| {
             if focused {
-                s.editor.artwork_audition = Some(preview.clone());
+                let _ = s.request_thumbnail(path);
+                s.editor.artwork_audition = (s.editor.upload.is_some()
+                    || s.editor.profile.custom_background_image != path)
+                    .then_some(path);
             }
         })
         .h_fit()
@@ -738,65 +995,71 @@ fn artwork_tile(
                 .min_w(0.0)
                 .gap(4.0)
                 .child(tile)
-                .child(t.raw(title, 13.0, t.foreground).truncate()),
+                .child(t.raw(title, 13.0, t.foreground).wrap()),
         );
-    (key, tile)
+    (path, tile)
 }
 
-fn two_xko_gallery(s: &Desktop, t: &Theme) -> El {
-    let title = t.tr("choose-artwork-folder").into_owned();
-    let browse = button("choose-2xko-folder", "choose-artwork-folder", t)
-        .child(t.label("choose-artwork-folder", 15.0, t.foreground))
-        .on_press_tx(move |_: &mut Desktop, tx| {
-            tx.open_folder(
-                FileDialogOptions {
-                    title: title.clone(),
-                    ..Default::default()
-                },
-                |s: &mut Desktop, result, _| match result {
-                    Ok(Some(folder)) => {
-                        s.set_config("TwoXkoArtworkFolder", json!(folder));
-                        s.load_2xko_artwork();
-                    }
-                    Ok(None) => {}
-                    Err(error) => s.error(error),
-                },
-            );
-        });
-    let mut gallery = col().w_full().gap(8.0).items_start().child(browse);
-    if s.two_xko_results.is_some() || s.two_xko_artwork.is_empty() {
-        let message = if s.two_xko_results.is_some() {
-            "loading-backgrounds"
-        } else if s.config("TwoXkoArtworkFolder").as_str().is_some() {
-            "artwork-folder-empty"
-        } else {
-            "artwork-folder-prompt"
-        };
-        return gallery.child(t.label(message, 15.0, t.muted).wrap());
-    }
-    gallery = gallery.child(artwork_grid(s.two_xko_artwork.iter().enumerate().map(
-        |(index, item)| {
-            let selected = s
-                .editor
-                .upload
-                .as_ref()
-                .is_some_and(|upload| upload.source == item.path);
-            let path = item.path.clone();
-            artwork_tile(
-                format!("2xko-artwork-{index}"),
-                &item.name,
-                &item.image,
-                selected,
-                t,
-                move |s| {
-                    if let Err(error) = s.upload_background(&path) {
-                        s.error(error);
-                    }
-                },
-            )
-        },
-    )));
-    gallery
+fn gallery_tabs(group: assets::Gallery, large_text: bool, t: &Theme) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .focus_group()
+        .role("tablist")
+        .orientation(rune::Orientation::Horizontal)
+        .label(t.tr("card-backgrounds"))
+        .on_key(move |_: &mut Desktop, event, tx| {
+            // Rune's default tab arrow action activates as it moves focus.
+            let tabs = assets::Gallery::ALL;
+            let Some(index) = tabs
+                .iter()
+                .position(|tab| Some(tab.message()) == tx.focused())
+            else {
+                return false;
+            };
+            let next = match event.key {
+                Key::Left => (index + tabs.len() - 1) % tabs.len(),
+                Key::Right => (index + 1) % tabs.len(),
+                Key::Up | Key::Down => {
+                    tx.live_only();
+                    return true;
+                }
+                Key::Home => 0,
+                Key::End => tabs.len() - 1,
+                _ => return false,
+            };
+            if next == index {
+                tx.live_only();
+                return true;
+            }
+            let key = tabs[next].message();
+            tx.focus(key, true);
+            if large_text {
+                tx.scroll_into_view_in("background-gallery", key);
+            }
+            true
+        })
+        .children(assets::Gallery::ALL.map(|tab| {
+            let selected = tab == group;
+            let item = styled_choice(tab.message(), selected, t)
+                .role("tab")
+                .focus_selected(selected);
+            let item = if selected {
+                item.controls("artwork-grid")
+            } else {
+                item
+            };
+            item.on_press_tx(move |s: &mut Desktop, tx| {
+                if !s.show_gallery(tab) {
+                    tx.live_only();
+                } else if large_text {
+                    tx.scroll_into_view_in("background-gallery", tab.message());
+                } else {
+                    tx.scroll_to_instant("background-gallery", 0.0, 0.0);
+                }
+            })
+        }))
 }
 
 fn background_gallery(s: &Desktop, t: &Theme) -> El {
@@ -805,110 +1068,97 @@ fn background_gallery(s: &Desktop, t: &Theme) -> El {
     let default_selected = s.editor.upload.is_none() && background.is_empty();
     let dialog_title = t.tr("choose-an-account-background").into_owned();
     let image_filter = t.tr("images");
-    let tabs = row()
-        .w_full()
-        .gap(8.0)
-        .flex_wrap()
-        .children(assets::Gallery::ALL.map(|tab| {
-            choice(tab.message(), tab == group, t, move |s| {
-                if tab == assets::Gallery::TwoXko
-                    && s.editor.gallery != tab
-                    && s.two_xko_artwork.is_empty()
-                    && s.two_xko_results.is_none()
-                {
-                    s.load_2xko_artwork();
-                }
-                s.editor.gallery = tab;
-                s.editor.artwork_audition = None;
-                s.play(Cue::Navigation);
-            })
-        }));
-    // Pending pixels never enter the view: publish the whole gallery in one frame.
-    let pictures = if group == assets::Gallery::TwoXko {
-        two_xko_gallery(s, t)
-    } else if !s.thumbnails_ready {
-        t.label("loading-backgrounds", 15.0, t.muted)
+    let large_text = t.scale >= 1.5;
+    let tabs = gallery_tabs(group, large_text, t);
+    // Mount focusable tiles immediately; their art is requested as they enter the viewport.
+    let columns = if t.scale > 1.5 {
+        2
+    } else if t.scale > 1.0 {
+        3
     } else {
-        artwork_grid(
-            assets::PRESETS
-                .iter()
-                .zip(&s.thumbnails)
-                .filter(|((path, _), _)| assets::Gallery::for_preset(path) == Some(group))
-                .map(|(&(path, _), image)| {
-                    let title = preset_title(path, t);
-                    let selected = s.editor.upload.is_none() && background == path;
-                    artwork_tile(path, title, image, selected, t, move |s| {
-                        s.select_background(path);
-                    })
-                }),
-        )
+        4
     };
-    let panel = col()
-        .key("background-gallery")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .padding(12.0)
-        .gap(8.0)
-        .fill(t.panel)
-        .border(1.0, t.edge);
-    let controls = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .flex_wrap()
-        .child(
-            text(t.tr("card-backgrounds"))
-                .font(t.title(19.0))
-                .color(t.accent),
-        )
-        .child(el().grow(1.0))
-        .child(
-            row()
-                .gap(8.0)
-                .flex_wrap()
-                .child(choice("default-image", default_selected, t, |s| {
-                    s.select_background("")
-                }))
-                .child(
-                    button("upload-background", "upload-image", t)
-                        .child(t.label("upload-image", 15.0, t.foreground))
-                        .on_press_tx(move |_: &mut Desktop, tx| {
-                            tx.open_file(
-                                FileDialogOptions {
-                                    title: dialog_title.clone(),
-                                    ..Default::default()
-                                }
-                                .filter(
-                                    image_filter.clone(),
-                                    &["png", "jpg", "jpeg", "webp", "svg"],
-                                ),
-                                |s: &mut Desktop, result, _| match result {
-                                    Ok(Some(path)) => {
-                                        if let Err(error) = s.upload_background(&path) {
-                                            s.error(error);
-                                        }
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => s.error(error),
-                                },
-                            );
-                        }),
-                ),
-        );
+    let pictures = artwork_grid(
+        columns,
+        group.presets().map(|path| {
+            artwork_tile(
+                path,
+                preset_title(path, t),
+                s.ready_thumbnail(path),
+                s.editor.upload.is_none() && background == path,
+                t,
+            )
+        }),
+    )
+    .role("tabpanel")
+    .label(t.tr(group.message()));
+    let panel = t.panel(
+        col()
+            .key("gallery-panel")
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .padding(12.0)
+            .gap(8.0),
+    );
+    let heading = text(t.tr("card-backgrounds"))
+        .font(t.title(19.0))
+        .color(t.accent);
+    let controls = row().w_full().items_center().gap(8.0).flex_wrap();
+    let controls = if large_text {
+        controls.child(heading.w_full().wrap())
+    } else {
+        controls.child(heading).child(el().grow(1.0))
+    };
+    let default =
+        choice("default-image", default_selected, t).on_press_tx(|s: &mut Desktop, tx| {
+            if !s.select_background("") {
+                tx.live_only();
+            }
+        });
+    let upload = button("upload-background", "upload-image", t)
+        .press_on_return()
+        .child(t.label("upload-image", 15.0, t.foreground).shrink().wrap())
+        .on_press_tx(move |_: &mut Desktop, tx| {
+            tx.open_file(
+                FileDialogOptions {
+                    title: dialog_title.clone(),
+                    ..Default::default()
+                }
+                .filter(image_filter.clone(), &["png", "jpg", "jpeg", "webp", "svg"]),
+                |s: &mut Desktop, result, _| match result {
+                    Ok(Some(path)) => {
+                        if let Err(error) = s.upload_background(&path) {
+                            s.error(error);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => s.error(error),
+                },
+            );
+        });
+    let controls = if large_text {
+        let min_height = 36.0 + (t.scale - 1.0) * 16.0;
+        controls
+            .child(default.w_full().h_fit().min_h(min_height))
+            .child(upload.w_full().h_fit().min_h(min_height))
+    } else {
+        controls.child(default).child(upload)
+    };
     let scroll = col()
+        .key("background-gallery")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default());
-    if t.scale >= 1.5 {
+    if large_text {
         // At large text sizes the controls may wrap to several rows.
         panel.child(scroll.gap(8.0).child(controls).child(tabs).child(pictures))
     } else {
         panel
             .child(controls)
             .child(tabs)
-            .child(scroll.key(group.message()).child(pictures))
+            .child(scroll.child(pictures))
     }
 }
 
@@ -920,14 +1170,24 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             .as_ref()
             .map_or_else(String::new, crate::store::Store::next_account_name)
     };
-    let current = s.editor.profile.use_pbe;
+    let current = s
+        .editor
+        .profile
+        .is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
     let channels = row()
+        .role("radiogroup")
+        .label(t.tr("launch-channel"))
+        .focus_group()
         .gap(8.0)
         .flex_wrap()
         .children([("live", false), ("pbe", true)].map(|(title, value)| {
-            choice(title, current == Some(value), t, move |s| {
-                s.editor.profile.use_pbe = Some(value);
-                s.play(Cue::Toggle);
+            radio_choice(title, current == value, t).on_press_tx(move |s: &mut Desktop, tx| {
+                if s.editor.profile.use_pbe == Some(value) {
+                    tx.live_only();
+                } else {
+                    s.editor.profile.use_pbe = Some(value);
+                    s.play(Cue::Toggle);
+                }
             })
         }));
     let entered_name = s.editor.name.text.trim();
@@ -976,21 +1236,24 @@ fn editor(s: &Desktop, t: &Theme) -> El {
         .min_h(0.0)
         .gap(14.0)
         .child(
-            col()
-                .key("editor-sidebar")
-                .w(310.0 + (t.scale - 1.0) * 40.0)
-                .min_h(0.0)
-                .padding(10.0)
-                .gap(8.0)
-                .fill(t.panel)
-                .border(1.0, t.edge)
-                .scroll(ScrollSpec::default())
-                .child(background_preview(s, preview_name, t))
-                .child(details),
+            t.panel(
+                col()
+                    .key("editor-sidebar")
+                    .w(310.0 + (t.scale - 1.0) * 40.0)
+                    .min_h(0.0)
+                    .padding(10.0)
+                    .gap(8.0)
+                    .scroll(ScrollSpec::default())
+                    .child(background_preview(s, preview_name, t))
+                    .child(details),
+            ),
         )
         .child(background_gallery(s, t));
     col()
         .key("editor-page")
+        .on_key_preview(|s: &mut Desktop, event, tx| {
+            event.key == Key::Escape && s.dismiss_with_focus(tx)
+        })
         .h_full()
         .w_full()
         .max_w(1280.0)
@@ -1014,21 +1277,20 @@ fn editor(s: &Desktop, t: &Theme) -> El {
                 .gap(8.0)
                 .child(
                     button("cancel", "cancel", t)
+                        .press_on_return()
                         .child(t.label("cancel", 15.0, t.foreground))
                         .on_press_tx(|s: &mut Desktop, tx| {
-                            s.dismiss();
-                            if s.page != Page::Editor {
-                                tx.instant();
-                            }
+                            s.dismiss_with_focus(tx);
                         }),
                 )
                 .child(
                     primary("save-account", "save-account", t)
-                        .child(t.label("save-account", 15.0, t.foreground))
+                        .press_on_return()
+                        .child(t.label("save-account", 15.0, primary_ink(t)))
                         .on_press_tx(|s: &mut Desktop, tx| {
                             s.save_editor();
-                            if s.page != Page::Editor {
-                                tx.instant();
+                            if s.page == Page::Accounts {
+                                s.restore_focus_after_edit(tx);
                             }
                         }),
                 ),
@@ -1085,6 +1347,14 @@ fn pick_backup(s: &mut Desktop, tx: &mut Tx, export: bool) {
 
 fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
     let prompt = s.backup_prompt.as_ref()?;
+    const ERROR_KEY: &str = "backup-password-error";
+    let describe_error = |field: El| {
+        if prompt.validation_error.is_some() {
+            field.described_by(ERROR_KEY)
+        } else {
+            field
+        }
+    };
     let (title, body) = match prompt.action {
         BackupAction::Export => ("export-account-backup", "backup-export-warning"),
         BackupAction::Restore => ("restore-account-backup", "backup-restore-warning"),
@@ -1104,7 +1374,7 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
         .transition(Transition::scale(0.94).combined(Transition::opacity()))
         .child(text(t.tr(title)).font(t.title(22.0)).color(t.foreground))
         .child(t.label(body, 16.0, t.muted).wrap())
-        .child(
+        .child(describe_error(
             input(
                 "password",
                 &prompt.password,
@@ -1119,9 +1389,9 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
                 t,
             )
             .secure(),
-        );
+        ));
     if matches!(prompt.action, BackupAction::Export) {
-        panel = panel.child(
+        panel = panel.child(describe_error(
             input(
                 "confirm-password",
                 &prompt.confirmation,
@@ -1136,11 +1406,15 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
                 t,
             )
             .secure(),
-        );
+        ));
     }
-    let status = s.status.text(t.locale);
-    if !status.is_empty() {
-        panel = panel.child(t.raw(status, 15.0, t.accent).wrap());
+    if let Some(error) = prompt.validation_error {
+        panel = panel.child(
+            t.label(error, 15.0, t.accent)
+                .key(ERROR_KEY)
+                .wrap()
+                .role("alert"),
+        );
     }
     let confirm = if matches!(prompt.action, BackupAction::Export) {
         "export"
@@ -1149,12 +1423,16 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
     };
     panel = panel.child(
         row()
+            .key("backup-actions")
             .gap(8.0)
             .justify_end()
-            .child(action("cancel", t, |s| {
-                s.dismiss();
-            }))
-            .child(action(confirm, t, Desktop::confirm_backup)),
+            .child(
+                action("cancel", t, |s| {
+                    s.dismiss();
+                })
+                .press_on_return(),
+            )
+            .child(action(confirm, t, Desktop::confirm_backup).press_on_return()),
     );
     Some(
         el().key("backup-scrim")
@@ -1163,6 +1441,69 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
             .center()
             .child(panel),
     )
+}
+
+fn accounts_backdrop(s: &Desktop, t: &Theme) -> Option<El> {
+    if s.page != Page::Accounts {
+        return None;
+    }
+    let backdrop = el()
+        .key("accounts-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0);
+    let faint = t.accent.alpha(if t.light { 0.075 } else { 0.12 });
+    Some(match t.skin {
+        Skin::League if !t.light => backdrop.child(
+            el().pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .w(880.0)
+                .child(
+                    picture(&s.assets.as_ref()?.default_background, SurfaceFit::Fill)
+                        .w_full()
+                        .h_full()
+                        .opacity(0.48),
+                )
+                .child(el().w_full().h_full().absolute(0.0, 0.0).linear_gradient(
+                    std::f32::consts::FRAC_PI_2,
+                    [(0.0, t.background), (0.85, t.background.alpha(0.08))],
+                ))
+                .child(
+                    el().w_full()
+                        .h_full()
+                        .absolute(0.0, 0.0)
+                        .gradient(t.background.alpha(0.02), t.background.alpha(0.87)),
+                ),
+        ),
+        Skin::Valorant => backdrop.linear_gradient(
+            0.8,
+            [
+                (0.0, Color::TRANSPARENT),
+                (0.54, Color::TRANSPARENT),
+                (0.55, t.edge.alpha(0.12)),
+                (0.81, faint),
+                (0.82, Color::TRANSPARENT),
+            ],
+        ),
+        Skin::Tft => backdrop
+            .radial_gradient(
+                [0.84, 0.23],
+                [740.0, 440.0],
+                [(0.0, t.accent.alpha(0.2)), (1.0, Color::TRANSPARENT)],
+            )
+            .child(
+                el().pin(None, Some(125.0), Some(148.0), None)
+                    .size(170.0, 170.0)
+                    .radius(18.0)
+                    .border(1.0, faint)
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            ),
+        Skin::TwoXko => backdrop.children([44.0, 108.0].map(|right| {
+            el().pin(None, Some(-80.0), Some(right), None)
+                .size(43.0, 790.0)
+                .fill(faint)
+                .rotate(0.36)
+        })),
+        _ => return None,
+    })
 }
 
 pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
@@ -1226,6 +1567,11 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
         .w_full()
         .h_full()
         .fill(t.background)
+        .on_window_focus(|s: &mut Desktop, focused, _| {
+            if !focused {
+                s.editor.artwork_audition = None;
+            }
+        })
         .on_layout_tx(|s: &mut Desktop, [_, _, w, h], tx| {
             let size = (w.round(), h.round());
             if s.dimensions != Some(size) {
@@ -1234,30 +1580,12 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 tx.request_poll();
             }
         });
-    if let Some(a) = s.assets.as_ref().filter(|_| t.league && !t.light) {
-        if s.page == Page::Accounts {
-            root = root.child(
-                el().key("accounts-backdrop")
-                    .pin(None, Some(0.0), Some(0.0), Some(0.0))
-                    .w(880.0)
-                    .child(
-                        picture(&a.default_background, SurfaceFit::Fill)
-                            .w_full()
-                            .h_full()
-                            .opacity(0.48),
-                    )
-                    .child(el().w_full().h_full().absolute(0.0, 0.0).linear_gradient(
-                        90.0,
-                        [(0.0, t.background), (0.85, t.background.alpha(0.08))],
-                    ))
-                    .child(
-                        el().w_full()
-                            .h_full()
-                            .absolute(0.0, 0.0)
-                            .gradient(t.background.alpha(0.02), t.background.alpha(0.87)),
-                    ),
-            );
-        }
+    root = root.children(accounts_backdrop(s, &t));
+    if let Some(a) = s
+        .assets
+        .as_ref()
+        .filter(|_| t.skin == Skin::League && !t.light)
+    {
         root = root.child(
             picture(&a.pattern, SurfaceFit::Fill)
                 .key("desktop-pattern")
@@ -1267,14 +1595,23 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .opacity(0.25),
         );
     }
+    let shell = if t.skin == Skin::Tft { row() } else { col() };
     root = root.child(
-        col()
+        shell
             .key("desktop-shell")
             .w_full()
             .h_full()
             .child(navigation(s, &t))
-            .child(content)
-            .child(footer),
+            // Keep the Settings focus path stable when the navigation changes sides.
+            .child(
+                col()
+                    .key("desktop-body")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .child(content)
+                    .child(footer),
+            ),
     );
     if let Some(deletion) = s.delete_confirmation {
         let message = match deletion {
