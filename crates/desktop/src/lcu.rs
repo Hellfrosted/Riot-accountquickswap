@@ -1,6 +1,6 @@
 use crate::{
     preferences, session,
-    store::{Patchline, Profile, Store},
+    store::{Patchline, Store},
 };
 use reqwest::{Method, blocking::Client, redirect::Policy};
 use riot_storage::contained_path;
@@ -38,8 +38,7 @@ impl Watch {
     pub fn start(store: &Store, owner: &str, waker: Waker) -> Option<Self> {
         let profile = store.profiles().iter().find(|p| p.profile_name == owner)?;
         let riot = session::installation(store)?;
-        let pbe =
-            Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
+        let pbe = Patchline::resolve(profile, store.app().use_pbe).is_pbe();
         let directory_name = profile.directory_name.clone();
         let follower = preferences::sync_enabled(store, "SyncGameSettings")
             && preferences::source_profile(store, preferences::LEAGUE_SOURCE)
@@ -68,29 +67,6 @@ impl Watch {
     pub fn latest(&self) -> Option<Map<String, Value>> {
         self.results.try_iter().last()
     }
-}
-
-/// The summoner actually signed in to League right now, when it can be known.
-/// Used to refuse capturing a manually-swapped account into the wrong profile;
-/// `None` means "unknown", never "mismatch".
-pub fn current_summoner_name(store: &Store, profile: &Profile) -> Option<String> {
-    let riot = session::installation(store)?;
-    let pbe =
-        Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
-    let league = preferences::league_directory(&riot, pbe)?;
-    let lock = Lockfile::read(&league)?;
-    let processes = session::process_snapshot().ok()?;
-    if !processes
-        .iter()
-        .any(|(image, pid)| *pid == lock.pid && image.eq_ignore_ascii_case("LeagueClient.exe"))
-    {
-        return None;
-    }
-    let stopped = AtomicBool::new(false);
-    fetch(&http_client()?, &lock, &stopped)?
-        .get("summoner_name")?
-        .as_str()
-        .map(ToOwned::to_owned)
 }
 
 /// LCU serves a self-signed certificate. This dedicated client has no proxy,

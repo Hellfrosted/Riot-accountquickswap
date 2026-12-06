@@ -6,8 +6,8 @@ compiles the executable. `verify.ps1` runs the proof checker.
 
 ## Toolchain
 
-- Rust `1.99.1-x86_64-pc-windows-msvc` with `rustfmt` and `clippy`
-- Verus `0.2026.11.02.8bf68ee` and `vstd` `0.0.0-2026-11-01-0251`
+- Rust `1.100.0-x86_64-pc-windows-msvc` with `rustfmt` and `clippy`
+- Verus `0.2026.11.29.f823b28` and `vstd` `0.0.0-2026-11-29-0413`
 - PowerShell 7, Visual Studio C++ build tools, Windows SDK and Git LFS
 
 Use the native Cargo target and output directory, and pass `--locked` to build,
@@ -21,7 +21,7 @@ share a revision in the workspace manifest and desktop manifest.
 ```
 
 `verify.ps1` runs Verus with `--no-cheating`. It checks the Windows archive
-against SHA256 `221f471d5925c4b55362cbd20a1bb15333338962902c2283b3f2b4d4c8930456`
+against SHA256 `40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4`
 before extracting it in `target/verus/`. Pass `-VerusPath` to use a trusted local Verus
 installation whose reported version matches the pin. The optional Windows
 workflow runs `./scripts/check.ps1`, the same gate as the local hook.
@@ -33,7 +33,7 @@ workflow runs `./scripts/check.ps1`, the same gate as the local hook.
 | `choose_slot` | Returns the first vacant index or the snapshot length. Every earlier index is occupied. |
 | `safe_component` | Recognizes 1–128 bytes drawn from ASCII letters, digits, `_` and `-`. |
 | `paths::is_relative_path` | Recognizes relative paths with nonempty components, excludes forbidden filename bytes and excludes components ending in a dot or a space. The single-component mode excludes separators. |
-| `lifecycle::begin` and `after_success` | Pure transition table: transitions advance in order; within the switch loop, a previous session can be saved only after shutdown, restore follows owner clearance, and launch follows restoration and recording the new owner. (The exit-time `save_running` capture is a separate, deliberately limited path outside this machine; it never runs during a switch.) |
+| `lifecycle::begin` and `after_success` | Pure transition table: transitions advance in order; within the switch loop, a previous session can be saved only after shutdown, restore follows owner clearance, and launch follows restoration and recording the new owner. Session capture exists only inside this machine — there is no exit-time capture path outside it. |
 | `settings::league_role` | Distinguishes personal, source, follower and unconfigured settings. Only the selected profile receives the source role when sharing is enabled. |
 | `video::decimal_token` and `replace_value` | Accepted numbers include at least one ASCII digit and at most one permitted dot (soundness only: some valid numbers may be rejected). Splicing preserves the exact bytes before and after the selected range. |
 | `backup::ciphertext_range` and `allowed_kdf_iterations` | Recognize a 49-byte header followed by one or more complete AES blocks and a 32-byte tag; bound the accepted PBKDF2 work factors. |

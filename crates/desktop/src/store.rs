@@ -45,6 +45,210 @@ impl Patchline {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_text_scale() -> f64 {
+    1.0
+}
+
+fn default_window_size() -> [f64; 2] {
+    [1280.0, 720.0]
+}
+
+/// Persisted app configuration with typed fields. Unknown keys from newer or
+/// older builds round-trip through `extra` instead of being dropped.
+///
+/// The `value`/`set` key adapters exist for the declarative view layer,
+/// whose toggles are generic over key names; core logic uses the typed
+/// fields (or `sync_flag`/`source_directory`) directly.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct AppConfig {
+    #[serde(rename = "RiotClientLocation")]
+    pub riot_client_location: Option<String>,
+    #[serde(rename = "UsePbe")]
+    pub use_pbe: bool,
+    #[serde(rename = "LastRunningProfile")]
+    pub last_running_profile: String,
+    #[serde(rename = "AppearOffline")]
+    pub appear_offline: bool,
+    #[serde(rename = "CheckForUpdates", default = "default_true")]
+    pub check_for_updates: bool,
+    #[serde(rename = "CloseToTray")]
+    pub close_to_tray: bool,
+    #[serde(rename = "AppAudioEnabled", default = "default_true")]
+    pub app_audio_enabled: bool,
+    #[serde(rename = "SelectedLanguage")]
+    pub selected_language: Option<String>,
+    #[serde(rename = "UIStyle")]
+    pub ui_style: Option<String>,
+    #[serde(rename = "ThemeMode")]
+    pub theme_mode: Option<String>,
+    #[serde(rename = "AccentColor")]
+    pub accent_color: Option<String>,
+    #[serde(rename = "TextScale", default = "default_text_scale")]
+    pub text_scale: f64,
+    #[serde(rename = "WindowSize", default = "default_window_size")]
+    pub window_size: [f64; 2],
+    #[serde(rename = "SyncSettingsEnabled")]
+    pub sync_settings_enabled: Option<bool>,
+    #[serde(rename = "SyncGameSettings")]
+    pub sync_game_settings: bool,
+    #[serde(rename = "SyncRiotClientSettings")]
+    pub sync_riot_client_settings: bool,
+    #[serde(rename = "SyncTftSettings")]
+    pub sync_tft_settings: bool,
+    #[serde(rename = "SyncValorantSettings")]
+    pub sync_valorant_settings: bool,
+    #[serde(rename = "SharedSettingsSourceDirectory")]
+    pub league_source_directory: Option<String>,
+    #[serde(rename = "RiotSettingsSourceDirectory")]
+    pub riot_source_directory: Option<String>,
+    #[serde(rename = "TftSettingsSourceDirectory")]
+    pub tft_source_directory: Option<String>,
+    #[serde(rename = "ValorantSettingsSourceDirectory")]
+    pub valorant_source_directory: Option<String>,
+    #[serde(rename = "SharedSettingsSourceProfile")]
+    pub legacy_source_profile: Option<String>,
+    #[serde(flatten)]
+    pub extra: Config,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            riot_client_location: None,
+            use_pbe: false,
+            last_running_profile: String::new(),
+            appear_offline: false,
+            check_for_updates: true,
+            close_to_tray: false,
+            app_audio_enabled: true,
+            selected_language: None,
+            ui_style: None,
+            theme_mode: None,
+            accent_color: None,
+            text_scale: 1.0,
+            window_size: [1280.0, 720.0],
+            sync_settings_enabled: None,
+            sync_game_settings: false,
+            sync_riot_client_settings: false,
+            sync_tft_settings: false,
+            sync_valorant_settings: false,
+            league_source_directory: None,
+            riot_source_directory: None,
+            tft_source_directory: None,
+            valorant_source_directory: None,
+            legacy_source_profile: None,
+            extra: Config::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    fn opt(value: &Option<String>) -> Value {
+        value
+            .as_ref()
+            .map_or(Value::Null, |text| Value::String(text.clone()))
+    }
+
+    pub fn value(&self, key: &str) -> Value {
+        match key {
+            "RiotClientLocation" => Self::opt(&self.riot_client_location),
+            "UsePbe" => Value::Bool(self.use_pbe),
+            "LastRunningProfile" => Value::String(self.last_running_profile.clone()),
+            "AppearOffline" => Value::Bool(self.appear_offline),
+            "CheckForUpdates" => Value::Bool(self.check_for_updates),
+            "CloseToTray" => Value::Bool(self.close_to_tray),
+            "AppAudioEnabled" => Value::Bool(self.app_audio_enabled),
+            "SelectedLanguage" => Self::opt(&self.selected_language),
+            "UIStyle" => Self::opt(&self.ui_style),
+            "ThemeMode" => Self::opt(&self.theme_mode),
+            "AccentColor" => Self::opt(&self.accent_color),
+            "TextScale" => serde_json::json!(self.text_scale),
+            "WindowSize" => serde_json::json!(self.window_size),
+            "SyncSettingsEnabled" => self.sync_settings_enabled.map_or(Value::Null, Value::Bool),
+            "SyncGameSettings" => Value::Bool(self.sync_game_settings),
+            "SyncRiotClientSettings" => Value::Bool(self.sync_riot_client_settings),
+            "SyncTftSettings" => Value::Bool(self.sync_tft_settings),
+            "SyncValorantSettings" => Value::Bool(self.sync_valorant_settings),
+            "SharedSettingsSourceDirectory" => Self::opt(&self.league_source_directory),
+            "RiotSettingsSourceDirectory" => Self::opt(&self.riot_source_directory),
+            "TftSettingsSourceDirectory" => Self::opt(&self.tft_source_directory),
+            "ValorantSettingsSourceDirectory" => Self::opt(&self.valorant_source_directory),
+            "SharedSettingsSourceProfile" => Self::opt(&self.legacy_source_profile),
+            _ => self.extra.get(key).cloned().unwrap_or(Value::Null),
+        }
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) {
+        let text = |slot: &mut Option<String>, value: &Value| {
+            *slot = value.as_str().map(str::to_owned);
+        };
+        match key {
+            "RiotClientLocation" => text(&mut self.riot_client_location, &value),
+            "UsePbe" => self.use_pbe = value.as_bool().unwrap_or(false),
+            "LastRunningProfile" => {
+                self.last_running_profile = value.as_str().unwrap_or_default().to_owned()
+            }
+            "AppearOffline" => self.appear_offline = value.as_bool().unwrap_or(false),
+            "CheckForUpdates" => self.check_for_updates = value.as_bool().unwrap_or(false),
+            "CloseToTray" => self.close_to_tray = value.as_bool().unwrap_or(false),
+            "AppAudioEnabled" => self.app_audio_enabled = value.as_bool().unwrap_or(false),
+            "SelectedLanguage" => text(&mut self.selected_language, &value),
+            "UIStyle" => text(&mut self.ui_style, &value),
+            "ThemeMode" => text(&mut self.theme_mode, &value),
+            "AccentColor" => text(&mut self.accent_color, &value),
+            "TextScale" => self.text_scale = value.as_f64().unwrap_or(1.0),
+            "WindowSize" => {
+                if let (Some(width), Some(height)) = (value[0].as_f64(), value[1].as_f64()) {
+                    self.window_size = [width, height];
+                }
+            }
+            "SyncSettingsEnabled" => self.sync_settings_enabled = value.as_bool(),
+            "SyncGameSettings" => self.sync_game_settings = value.as_bool().unwrap_or(false),
+            "SyncRiotClientSettings" => {
+                self.sync_riot_client_settings = value.as_bool().unwrap_or(false)
+            }
+            "SyncTftSettings" => self.sync_tft_settings = value.as_bool().unwrap_or(false),
+            "SyncValorantSettings" => {
+                self.sync_valorant_settings = value.as_bool().unwrap_or(false)
+            }
+            "SharedSettingsSourceDirectory" => text(&mut self.league_source_directory, &value),
+            "RiotSettingsSourceDirectory" => text(&mut self.riot_source_directory, &value),
+            "TftSettingsSourceDirectory" => text(&mut self.tft_source_directory, &value),
+            "ValorantSettingsSourceDirectory" => text(&mut self.valorant_source_directory, &value),
+            "SharedSettingsSourceProfile" => text(&mut self.legacy_source_profile, &value),
+            _ => {
+                self.extra.insert(key.to_owned(), value);
+            }
+        }
+    }
+
+    pub fn sync_flag(&self, key: &str) -> bool {
+        match key {
+            "SyncGameSettings" => self.sync_game_settings,
+            "SyncRiotClientSettings" => self.sync_riot_client_settings,
+            "SyncTftSettings" => self.sync_tft_settings,
+            "SyncValorantSettings" => self.sync_valorant_settings,
+            _ => false,
+        }
+    }
+
+    pub fn source_directory(&self, key: &str) -> Option<&str> {
+        let slot = match key {
+            "SharedSettingsSourceDirectory" => &self.league_source_directory,
+            "RiotSettingsSourceDirectory" => &self.riot_source_directory,
+            "TftSettingsSourceDirectory" => &self.tft_source_directory,
+            "ValorantSettingsSourceDirectory" => &self.valorant_source_directory,
+            _ => return None,
+        };
+        slot.as_deref()
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Profile {
     pub profile_name: String,
@@ -98,7 +302,7 @@ pub struct Store {
     profiles_root: PathBuf,
     config_file: PathBuf,
     profiles_file: PathBuf,
-    config: Config,
+    config: AppConfig,
     database: Profiles,
     _lock: File,
     _session_lock: Option<File>,
@@ -165,7 +369,7 @@ impl Store {
         let profiles_root = contained_path(&root, "profiles", false)?;
         let config_file = contained_path(&data, "configs.json", false)?;
         let profiles_file = contained_path(&data, "profiles_data.json", false)?;
-        let config = read_json(&config_file)?.unwrap_or_default();
+        let config: AppConfig = read_json(&config_file)?.unwrap_or_default();
         let database = read_json(&profiles_file)?.unwrap_or_default();
         let mut store = Self {
             root,
@@ -190,11 +394,15 @@ impl Store {
         serde_json::to_vec(&self.database).map_err(io::Error::from)
     }
 
-    pub fn config(&self, key: &str) -> &Value {
-        self.config.get(key).unwrap_or(&Value::Null)
+    pub fn app(&self) -> &AppConfig {
+        &self.config
     }
 
-    pub fn config_snapshot(&self) -> Config {
+    pub fn config(&self, key: &str) -> Value {
+        self.config.value(key)
+    }
+
+    pub fn config_snapshot(&self) -> AppConfig {
         self.config.clone()
     }
 
@@ -219,9 +427,13 @@ impl Store {
         Ok(true)
     }
 
+    pub fn set_owner(&mut self, owner: &str) -> io::Result<()> {
+        self.set_config(OWNER_KEY, Value::String(owner.to_owned()))
+    }
+
     pub fn set_config(&mut self, key: &str, value: Value) -> io::Result<()> {
         let mut config = self.config.clone();
-        config.insert(key.to_owned(), value);
+        config.set(key, value);
         write_json(&self.config_file, &config)?;
         self.config = config;
         Ok(())
@@ -360,7 +572,7 @@ impl Store {
                     .find(|profile| profile.profile_name == name)
                     .map(|profile| profile.directory_name.clone())
                     .unwrap_or_default();
-                config.insert(key.to_owned(), Value::String(source));
+                config.set(key, Value::String(source));
             }
             write_json(&self.config_file, &config).map_err(|error| {
                 io::Error::other(format!(
@@ -408,7 +620,7 @@ impl Store {
                 .profiles
                 .get_mut(index)
                 .ok_or_else(|| invalid("Profile has changed."))?;
-            if self.config(OWNER_KEY).as_str() == Some(old.profile_name.as_str()) {
+            if self.app().last_running_profile == old.profile_name {
                 return Err(invalid("Stop this profile before editing it."));
             }
             profile.directory_name.clone_from(&old.directory_name);
@@ -444,7 +656,7 @@ impl Store {
             .profiles
             .get(index)
             .ok_or_else(|| invalid("Profile has changed."))?;
-        if self.config(OWNER_KEY).as_str() == Some(profile.profile_name.as_str()) {
+        if self.app().last_running_profile == profile.profile_name {
             return Err(invalid("Stop this profile before deleting it."));
         }
         let directory = self.profile_directory(&profile.directory_name)?;
@@ -463,11 +675,7 @@ impl Store {
     }
 
     pub fn delete_all_profiles(&mut self) -> io::Result<()> {
-        if self
-            .config(OWNER_KEY)
-            .as_str()
-            .is_some_and(|owner| !owner.is_empty())
-        {
+        if !self.app().last_running_profile.is_empty() {
             return Err(invalid(
                 "Stop the running profile before deleting your accounts.",
             ));
@@ -627,7 +835,12 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     serde_json::from_slice(&bytes).map(Some).map_err(|error| {
         io::Error::new(
             ErrorKind::InvalidData,
-            format!("Could not read {}. {error}", path.display()),
+            format!(
+                "Could not read {}. {error}",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("data file")
+            ),
         )
     })
 }

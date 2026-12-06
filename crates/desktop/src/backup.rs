@@ -1,11 +1,13 @@
 use crate::store::{Store, read_json};
-use aes::Aes256;
-use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use aes::{
+    Aes256,
+    cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
+};
 use hmac::{Hmac, Mac};
 use riot_storage::{contained_path, reject_reparse_point};
 use riot_verified_core::backup::{allowed_kdf_iterations, ciphertext_range};
 use serde_json::{Value, json};
-use sha2::Sha256;
+use sha2::{Sha256, digest::KeyInit};
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -72,7 +74,7 @@ fn seal(plain: &[u8], password: &str, mut out: impl Write) -> io::Result<()> {
     header.extend_from_slice(&iv);
     header.extend_from_slice(&(plain.len() as u64).to_be_bytes());
     let ciphertext = cbc::Encryptor::<Aes256>::new((&*enc).into(), (&iv).into())
-        .encrypt_padded_vec_mut::<Pkcs7>(plain);
+        .encrypt_padded_vec::<Pkcs7>(plain);
     let mut tag = hmac(auth.as_slice());
     tag.update(&header);
     tag.update(&ciphertext);
@@ -108,11 +110,11 @@ fn unseal(container: &[u8], password: &str) -> io::Result<Zeroizing<Vec<u8>>> {
     let mut tag = hmac(auth.as_slice());
     tag.update(&container[..end]);
     tag.verify_slice(&container[end..]).map_err(|_| damaged())?;
-    let iv = &container[25..41];
+    let iv: &[u8; 16] = container[25..41].try_into().unwrap();
     let expected_len = u64::from_be_bytes(container[41..49].try_into().unwrap());
     let payload = Zeroizing::new(
         cbc::Decryptor::<Aes256>::new((&*key).into(), iv.into())
-            .decrypt_padded_vec_mut::<Pkcs7>(&container[start..end])
+            .decrypt_padded_vec::<Pkcs7>(&container[start..end])
             .map_err(|_| damaged())?,
     );
     if payload.is_empty() || payload.len() as u64 != expected_len {
@@ -263,7 +265,7 @@ fn extract(plain: &[u8], root: &Path) -> io::Result<()> {
     let mut total = 0_u64;
     for index in 0..archive.len() {
         let entry = archive.by_index(index)?;
-        let name = entry.name().replace('\\', "/");
+        let name = entry.name().map_err(io::Error::other)?.replace('\\', "/");
         let relative = name.strip_suffix('/').unwrap_or(&name);
         if relative != MANIFEST
             && relative != PROFILE_DATA

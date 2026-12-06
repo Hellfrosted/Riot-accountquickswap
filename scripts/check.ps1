@@ -59,7 +59,9 @@ try {
     }
     $fullMetadata = cargo metadata --locked --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not read full Cargo metadata.' }
-    $patchedNames = @('winit', 'sctk-adwaita', 'parley_engine', 'wgpu-hal', 'naga', 'accesskit_windows', 'accesskit_macos', 'accesskit_atspi_common')
+    # accesskit_atspi_common is intentionally unpatched (Unix-only; the fork
+    # lags upstream's version requirement and this workspace is Windows-only).
+    $patchedNames = @('winit', 'sctk-adwaita', 'parley_engine', 'wgpu-hal', 'naga', 'accesskit_windows', 'accesskit_macos')
     foreach ($name in $patchedNames) {
         $selected = @($fullMetadata.packages | Where-Object { $_.name -eq $name })
         foreach ($package in $selected) {

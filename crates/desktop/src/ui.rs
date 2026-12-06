@@ -142,7 +142,7 @@ fn every_theme_keeps_the_same_account_card_geometry() {
 }
 
 fn ui_style(s: &Desktop) -> &str {
-    match s.config("UIStyle").as_str() {
+    match s.app_config().and_then(|config| config.ui_style.as_deref()) {
         Some(style) if game_theme(style) || matches!(style, "clean" | "fancy") => style,
         _ => "league_client",
     }

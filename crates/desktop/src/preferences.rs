@@ -23,21 +23,18 @@ pub const LEAGUE_SOURCE: &str = "SharedSettingsSourceDirectory";
 pub const RIOT_SOURCE: &str = "RiotSettingsSourceDirectory";
 
 pub fn sync_enabled(store: &Store, key: &str) -> bool {
-    let enabled = |key| store.config(key).as_bool().unwrap_or(false);
-    let master = store
-        .config("SyncSettingsEnabled")
-        .as_bool()
-        .unwrap_or_else(|| {
-            [
-                "SyncGameSettings",
-                "SyncRiotClientSettings",
-                "SyncTftSettings",
-                "SyncValorantSettings",
-            ]
-            .into_iter()
-            .any(enabled)
-        });
-    master && enabled(key)
+    let app = store.app();
+    let master = app.sync_settings_enabled.unwrap_or_else(|| {
+        [
+            app.sync_game_settings,
+            app.sync_riot_client_settings,
+            app.sync_tft_settings,
+            app.sync_valorant_settings,
+        ]
+        .into_iter()
+        .any(|enabled| enabled)
+    });
+    master && app.sync_flag(key)
 }
 
 pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
@@ -92,14 +89,14 @@ pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
 }
 
 pub fn source_profile<'a>(store: &'a Store, key: &str) -> Option<&'a Profile> {
-    if let Some(directory) = store.config(key).as_str() {
+    if let Some(directory) = store.app().source_directory(key) {
         return store
             .profiles()
             .iter()
             .find(|profile| profile.directory_name == directory);
     }
     if key == LEAGUE_SOURCE {
-        let name = store.config("SharedSettingsSourceProfile").as_str()?;
+        let name = store.app().legacy_source_profile.as_deref()?;
         return store
             .profiles()
             .iter()
@@ -166,6 +163,13 @@ fn stage_league(
     Ok(changes)
 }
 
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn verify_master(master: &Path, source: &Profile, pbe: bool) -> io::Result<bool> {
     if !valid_league_config(master)? {
         return Ok(false);
@@ -189,7 +193,7 @@ fn verify_master(master: &Path, source: &Profile, pbe: bool) -> io::Result<bool>
     for (name, _) in SHARED_LEAGUE_FILES {
         let path = contained_path(master, name, false)?;
         if path.is_file() {
-            let actual = format!("{:x}", Sha256::digest(fs::read(path)?));
+            let actual = hex_sha256(&fs::read(path)?);
             if hashes.get(name).and_then(Value::as_str) != Some(&actual) {
                 return Ok(false);
             }
@@ -239,7 +243,7 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
             files.push(name);
             if !directory {
                 let bytes = fs::read(path)?;
-                hashes.insert(name.into(), json!(format!("{:x}", Sha256::digest(&bytes))));
+                hashes.insert(name.into(), json!(hex_sha256(&bytes)));
                 sizes.insert(name.into(), json!(bytes.len()));
             }
         }
@@ -247,7 +251,7 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
             &staging.path().join("metadata.json"),
             &json!({
                 "schema_version": 2,
-                "patchline": if crate::store::Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe() { "pbe" } else { "live" },
+                "patchline": if crate::store::Patchline::resolve(profile, store.app().use_pbe).is_pbe() { "pbe" } else { "live" },
                 "source_directory": profile.directory_name,
                 "source_display_name": profile.profile_name,
                 "captured_at_unix": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
@@ -269,11 +273,7 @@ pub fn deploy_league(store: &Store, league: &Path, profile: &Profile) -> io::Res
         (LeagueRole::Personal, _) => store.profile_directory(&profile.directory_name)?,
         (LeagueRole::Source | LeagueRole::Follower, Some(source)) => {
             let master = contained_path(store.root(), SHARED_DIR, false)?;
-            let pbe = crate::store::Patchline::resolve(
-                profile,
-                store.config("UsePbe").as_bool().unwrap_or(false),
-            )
-            .is_pbe();
+            let pbe = crate::store::Patchline::resolve(profile, store.app().use_pbe).is_pbe();
             if verify_master(&master, source, pbe)? {
                 master
             } else {

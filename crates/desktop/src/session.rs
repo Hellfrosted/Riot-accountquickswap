@@ -5,7 +5,6 @@ use crate::{
 pub use riot_processes::{process_snapshot, process_snapshot_with_paths};
 use riot_storage::contained_path;
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
-use serde_json::json;
 use std::{
     env, fs,
     io::{self, ErrorKind},
@@ -87,8 +86,7 @@ impl RiotClient {
     }
 
     fn league_for(&self, store: &Store, profile: &Profile) -> Option<PathBuf> {
-        let pbe =
-            Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
+        let pbe = Patchline::resolve(profile, store.app().use_pbe).is_pbe();
         (self.league)(&self.install, pbe)
     }
 
@@ -223,8 +221,9 @@ fn verify_riot_signature(executable: &Path) -> io::Result<()> {
 
 pub fn installation(store: &Store) -> Option<PathBuf> {
     store
-        .config("RiotClientLocation")
-        .as_str()
+        .app()
+        .riot_client_location
+        .as_deref()
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(discover_install)
@@ -280,7 +279,7 @@ fn change_with(
     cancel: &AtomicBool,
     progress: impl Fn(&'static str),
 ) -> io::Result<(Option<String>, Vec<String>)> {
-    let saved_owner = store.config(OWNER_KEY).as_str().unwrap_or_default();
+    let saved_owner = store.app().last_running_profile.as_str();
     let previous_profile = trusted_owner
         .as_deref()
         .filter(|name| *name == saved_owner)
@@ -339,7 +338,7 @@ fn change_with(
                     .ok_or_else(|| invalid("Missing current session folder."))?;
                 warnings.extend(client.capture(store, profile, directory)?);
             }
-            Stage::ClearOwner => store.set_config(OWNER_KEY, json!(""))?,
+            Stage::ClearOwner => store.set_owner("")?,
             Stage::RestoreNext => {
                 restore_started = true;
                 progress("Restoring the selected session…");
@@ -363,7 +362,7 @@ fn change_with(
                 if let Err(error) = crate::game_settings::deploy(store, &client.local) {
                     warnings.push(format!("Game settings were not applied. {error}"));
                 }
-                if store.config("AppearOffline").as_bool() == Some(true) {
+                if store.app().appear_offline {
                     incoming_proxy = Some(crate::presence::Proxy::start()?);
                 }
             }
@@ -371,17 +370,16 @@ fn change_with(
                 let profile = next
                     .as_ref()
                     .ok_or_else(|| invalid("Missing next profile."))?;
-                store.set_config(OWNER_KEY, json!(profile.profile_name))?;
+                store.set_owner(&profile.profile_name)?;
             }
             Stage::Launch => {
                 progress("Launching Riot Client…");
                 let profile = next
                     .as_ref()
                     .ok_or_else(|| invalid("Missing next profile."))?;
-                let patchline =
-                    Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false));
+                let patchline = Patchline::resolve(profile, store.app().use_pbe);
                 if let Err(error) = (client.launch)(client, patchline, incoming_proxy.as_ref()) {
-                    store.set_config(OWNER_KEY, json!(""))?;
+                    store.set_owner("")?;
                     return Err(error);
                 }
                 match presence.lock() {
@@ -401,38 +399,12 @@ fn change_with(
     }
 }
 
-pub fn save_running(store: &Store, owner: Option<&str>) -> io::Result<()> {
-    if let Some(owner) = owner
-        && store.config(OWNER_KEY).as_str() == Some(owner)
-        && let Some(profile) = store
-            .profiles()
-            .iter()
-            .find(|profile| profile.profile_name == owner)
-    {
-        // The trusted string says who we launched; LCU says who is actually
-        // signed in. A positive mismatch (manual account swap while we ran)
-        // must never be captured over this profile. Unknown identity keeps
-        // the trusted-string path.
-        let expected = profile
-            .extra
-            .get("summoner_name")
-            .and_then(serde_json::Value::as_str)
-            .filter(|name| !name.is_empty());
-        if let (Some(expected), Some(live)) =
-            (expected, crate::lcu::current_summoner_name(store, profile))
-            && live != expected
-        {
-            return Ok(());
-        }
-        let client = RiotClient::from_store(store)?;
-        client.capture(
-            store,
-            profile,
-            &store.profile_directory(&profile.directory_name)?,
-        )?;
-    }
-    Ok(())
-}
+// There is deliberately no exit-time capture here: refreshing the saved
+// session happens only inside the lifecycle machine (SavePrevious, after the
+// processes stop and the live account is the trusted one). Closing the
+// switcher while Riot keeps running leaves the last switched-in snapshot
+// untouched rather than capturing a live, possibly manual-swapped session
+// through a side door.
 
 /// A process only counts as a Riot process when its executable actually lives
 /// under a "Riot Games" folder — a renamed binary must neither be killed nor

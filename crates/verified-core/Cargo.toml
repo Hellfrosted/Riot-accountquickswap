@@ -10,8 +10,8 @@ test = false
 doctest = false
 
 [dependencies]
-# Matches Verus release 0.2026.11.02.8bf68ee.
-vstd = "=0.0.0-2026-11-01-0251"
+# Matches Verus release 0.2026.11.29.f823b28.
+vstd = "=0.0.0-2026-11-29-0413"
 
 [package.metadata.verus]
 verify = true

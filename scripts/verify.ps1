@@ -10,9 +10,9 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
     throw 'Verification supports native Windows x64 only.'
 }
 
-$version = '0.2026.11.02.8bf68ee'
-# GitHub release asset 700541664, digest field (not a locally generated checksum).
-$sha256 = '221f471d5925c4b55362cbd20a1bb15333338962902c2283b3f2b4d4c8930456'
+$version = '0.2026.11.29.f823b28'
+# GitHub release asset digest field (not a locally generated checksum).
+$sha256 = '40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $cache = Join-Path $repoRoot 'target/verus'
 

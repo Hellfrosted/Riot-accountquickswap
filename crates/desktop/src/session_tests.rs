@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 use tempfile::TempDir;
 
 const SESSION: &str = "RiotGamesPrivateSettings.yaml";

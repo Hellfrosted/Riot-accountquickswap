@@ -112,7 +112,9 @@ running standalone games. It does not copy videos, recordings, sessions or token
 
 - Closing the native window exits the app by default. Enable **Close to tray**
   in Settings if you want the window's X button to hide the launcher instead;
-  use the tray icon's **Exit** entry to quit.
+  use the tray icon's **Exit** entry to quit. Saved sessions refresh when you
+  switch or stop a profile in the app; closing the switcher itself does not
+  capture a session from a running Riot Client.
 - **Check for updates** is notification only. It never downloads or installs
   anything; it just shows a link to the latest release. It is safe to leave on.
 

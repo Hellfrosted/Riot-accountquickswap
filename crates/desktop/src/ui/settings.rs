@@ -231,10 +231,8 @@ fn config_picker(
 
 fn general(s: &Desktop, t: &Theme) -> El {
     let pbe = s.config("UsePbe").as_bool().unwrap_or(false);
-    let location = s
-        .config("RiotClientLocation")
-        .as_str()
-        .filter(|path| !path.is_empty());
+    let location_value = s.config("RiotClientLocation");
+    let location = location_value.as_str().filter(|path| !path.is_empty());
     sections()
         .child(
             section("riot-client", t)

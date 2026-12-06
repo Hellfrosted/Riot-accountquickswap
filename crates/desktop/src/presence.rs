@@ -400,7 +400,7 @@ async fn filter(
             Event::End(_) if suppressed_depth > 0 => suppressed_depth -= 1,
             _ if suppressed_depth > 0 => {}
             Event::Start(ref tag) | Event::Empty(ref tag)
-                if tag.local_name().as_ref() == b"presence" =>
+                if tag.local_name().as_ref() == "presence" =>
             {
                 if matches!(event, Event::Start(_)) {
                     suppressed_depth = 1;
