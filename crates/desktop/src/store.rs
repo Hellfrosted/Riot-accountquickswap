@@ -1,3 +1,4 @@
+use crate::session::OWNER_KEY;
 use riot_storage::{allocate_profile_directory, contained_path, reject_reparse_point};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
@@ -11,6 +12,38 @@ use std::{
 
 type Config = Map<String, Value>;
 const BACKGROUND_PREFIX: &str = "backgrounds/";
+const MAX_JSON: u64 = 16 * 1024 * 1024;
+
+/// Launch channel for a profile. Replaces the scattered
+/// `profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false))` incantation:
+/// an explicit per-profile choice wins over the global default for older profiles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Patchline {
+    #[default]
+    Live,
+    Pbe,
+}
+
+impl Patchline {
+    pub fn resolve(profile: &Profile, default_pbe: bool) -> Self {
+        if profile.is_pbe(default_pbe) {
+            Self::Pbe
+        } else {
+            Self::Live
+        }
+    }
+
+    pub fn is_pbe(self) -> bool {
+        matches!(self, Self::Pbe)
+    }
+
+    pub fn launch_arg(self) -> &'static str {
+        match self {
+            Self::Live => "--launch-patchline=live",
+            Self::Pbe => "--launch-patchline=pbe",
+        }
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Profile {
@@ -20,8 +53,6 @@ pub struct Profile {
     pub custom_background_image: String,
     #[serde(default)]
     pub description: String,
-    #[serde(default)]
-    pub first_time_opened: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_pbe: Option<bool>,
     #[serde(flatten)]
@@ -35,7 +66,6 @@ impl Profile {
             directory_name: String::new(),
             custom_background_image: String::new(),
             description: String::new(),
-            first_time_opened: false,
             use_pbe: None,
             extra: Config::new(),
         }
@@ -71,6 +101,8 @@ pub struct Store {
     config: Config,
     database: Profiles,
     _lock: File,
+    _session_lock: Option<File>,
+    load_warnings: Vec<String>,
 }
 
 impl Store {
@@ -79,8 +111,26 @@ impl Store {
     }
 
     pub fn default_root() -> io::Result<PathBuf> {
-        let appdata = env::var_os("APPDATA").ok_or_else(|| invalid("APPDATA is unavailable"))?;
-        Ok(PathBuf::from(appdata).join("Riot Switcher"))
+        // Session tokens are machine-local secrets: prefer LOCALAPPDATA so they
+        // never roam to a file server. An existing Roaming install keeps being
+        // used in place so upgrading never orphans saved accounts.
+        let local =
+            env::var_os("LOCALAPPDATA").map(|value| PathBuf::from(value).join("Riot Switcher"));
+        let legacy = env::var_os("APPDATA").map(|value| PathBuf::from(value).join("Riot Switcher"));
+        match (local, legacy) {
+            (Some(local), Some(legacy)) => Ok(if local.exists() || !legacy.exists() {
+                local
+            } else {
+                legacy
+            }),
+            (Some(local), None) => Ok(local),
+            (None, Some(legacy)) => Ok(legacy),
+            (None, None) => Err(invalid("LOCALAPPDATA is unavailable")),
+        }
+    }
+
+    pub fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     pub fn open(root: PathBuf) -> io::Result<Self> {
@@ -89,6 +139,19 @@ impl Store {
         }
         reject_reparse_point(&root)?;
         fs::create_dir_all(&root)?;
+        // The per-directory lock below only excludes same-root instances. The
+        // resource actually being serialized is the single live Riot session,
+        // so the default data root also takes a machine-wide (per-user) lock —
+        // alternate roots cannot then switch against each other either.
+        let is_default_root = Self::default_root().is_ok_and(|default| default == root);
+        let session_lock = if is_default_root {
+            Some(acquire_session_lock()?)
+        } else {
+            None
+        };
+        if is_default_root {
+            harden_data_acl(&root);
+        }
         let lock_path = contained_path(&root, "riotswitcher.lock", false)?;
         let lock = OpenOptions::new()
             .read(true)
@@ -104,7 +167,7 @@ impl Store {
         let profiles_file = contained_path(&data, "profiles_data.json", false)?;
         let config = read_json(&config_file)?.unwrap_or_default();
         let database = read_json(&profiles_file)?.unwrap_or_default();
-        let store = Self {
+        let mut store = Self {
             root,
             profiles_root,
             config_file,
@@ -112,8 +175,10 @@ impl Store {
             config,
             database,
             _lock: lock,
+            _session_lock: session_lock,
+            load_warnings: Vec::new(),
         };
-        store.validate_profiles()?;
+        store.quarantine_invalid_profiles();
         Ok(store)
     }
 
@@ -133,34 +198,23 @@ impl Store {
         self.config.clone()
     }
 
-    pub fn mark_opened(&mut self, name: &str) -> io::Result<()> {
-        let mut database = self.database.clone();
-        let profile = database
-            .profiles
-            .iter_mut()
-            .find(|profile| profile.profile_name == name)
-            .ok_or_else(|| invalid("Profile has changed."))?;
-        if profile.first_time_opened {
-            return Ok(());
-        }
-        profile.first_time_opened = true;
-        self.commit(database)
-    }
-
     pub fn update_stats(&mut self, directory: &str, stats: Config) -> io::Result<bool> {
-        let mut database = self.database.clone();
-        let Some(profile) = database
-            .profiles
-            .iter_mut()
-            .find(|profile| profile.directory_name == directory)
+        let Some((index, profile)) = self
+            .profiles()
+            .iter()
+            .enumerate()
+            .find(|(_, profile)| profile.directory_name == directory)
         else {
             return Ok(false);
         };
-        let previous = profile.extra.clone();
-        profile.extra.extend(stats);
-        if previous == profile.extra {
+        if stats
+            .iter()
+            .all(|(key, value)| profile.extra.get(key) == Some(value))
+        {
             return Ok(false);
         }
+        let mut database = self.database.clone();
+        database.profiles[index].extra.extend(stats);
         self.commit(database)?;
         Ok(true)
     }
@@ -354,7 +408,7 @@ impl Store {
                 .profiles
                 .get_mut(index)
                 .ok_or_else(|| invalid("Profile has changed."))?;
-            if self.config("LastRunningProfile").as_str() == Some(old.profile_name.as_str()) {
+            if self.config(OWNER_KEY).as_str() == Some(old.profile_name.as_str()) {
                 return Err(invalid("Stop this profile before editing it."));
             }
             profile.directory_name.clone_from(&old.directory_name);
@@ -390,7 +444,7 @@ impl Store {
             .profiles
             .get(index)
             .ok_or_else(|| invalid("Profile has changed."))?;
-        if self.config("LastRunningProfile").as_str() == Some(profile.profile_name.as_str()) {
+        if self.config(OWNER_KEY).as_str() == Some(profile.profile_name.as_str()) {
             return Err(invalid("Stop this profile before deleting it."));
         }
         let directory = self.profile_directory(&profile.directory_name)?;
@@ -408,9 +462,9 @@ impl Store {
         }
     }
 
-    pub fn delete_all_profiles(&mut self) -> io::Result<usize> {
+    pub fn delete_all_profiles(&mut self) -> io::Result<()> {
         if self
-            .config("LastRunningProfile")
+            .config(OWNER_KEY)
             .as_str()
             .is_some_and(|owner| !owner.is_empty())
         {
@@ -427,7 +481,7 @@ impl Store {
         database.profiles.clear();
         self.commit(database)?;
         let mut remaining = 0;
-        for directory in &directories {
+        for directory in directories {
             if let Err(error) = fs::remove_dir_all(directory)
                 && error.kind() != ErrorKind::NotFound
             {
@@ -439,7 +493,7 @@ impl Store {
                 "Accounts removed from the list. {remaining} saved session folders could not be deleted."
             )));
         }
-        Ok(directories.len())
+        Ok(())
     }
 
     pub fn move_profile(&mut self, from: usize, to: usize) -> io::Result<()> {
@@ -452,27 +506,38 @@ impl Store {
         self.commit(database)
     }
 
-    fn validate_profiles(&self) -> io::Result<()> {
+    /// One corrupt or colliding profile must never brick the whole store:
+    /// drop offenders from the in-memory list (their folders stay on disk),
+    /// record why, and let the UI surface it.
+    fn quarantine_invalid_profiles(&mut self) {
         let mut seen = HashSet::new();
         let mut actual = HashSet::new();
-        for profile in self.profiles() {
-            let path = self.profile_directory(&profile.directory_name)?;
-            if !seen.insert(profile.directory_name.to_lowercase()) {
-                return Err(invalid("Two profiles point to the same session folder."));
-            }
-            match fs::canonicalize(&path) {
-                Ok(path) => {
-                    if !path.is_dir() || !actual.insert(path) {
-                        return Err(invalid(
-                            "Two profiles share a session folder, or a session folder is invalid.",
-                        ));
-                    }
+        let profiles = std::mem::take(&mut self.database.profiles);
+        let mut kept = Vec::with_capacity(profiles.len());
+        for profile in profiles {
+            let reason = if !seen.insert(profile.directory_name.to_lowercase()) {
+                Some("another profile uses the same session folder".to_owned())
+            } else {
+                match self
+                    .profile_directory(&profile.directory_name)
+                    .and_then(|path| {
+                        fs::canonicalize(&path).map(|path| (path.clone(), path.is_dir()))
+                    }) {
+                    Ok((path, true)) if actual.insert(path.clone()) => None,
+                    Ok(_) => Some("its session folder is shared or invalid".to_owned()),
+                    Err(error) if error.kind() == ErrorKind::NotFound => None,
+                    Err(error) => Some(error.to_string()),
                 }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
+            };
+            match reason {
+                None => kept.push(profile),
+                Some(reason) => self.load_warnings.push(format!(
+                    "Skipped account {} while opening: {reason}. Its files were left on disk.",
+                    profile.profile_name
+                )),
             }
         }
-        Ok(())
+        self.database.profiles = kept;
     }
 
     fn allocate(&self, name: &str) -> io::Result<String> {
@@ -494,12 +559,71 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, message)
 }
 
+/// Locks the single live Riot session for this Windows user, independent of
+/// which data directory an instance was opened with.
+fn acquire_session_lock() -> io::Result<File> {
+    let Some(local) = env::var_os("LOCALAPPDATA") else {
+        return Err(invalid("LOCALAPPDATA is unavailable"));
+    };
+    let dir = PathBuf::from(local).join("Riot Switcher");
+    fs::create_dir_all(&dir)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("session.lock"))?;
+    lock.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => {
+            invalid("Riot Switcher is already running. Close it before opening another copy.")
+        }
+        std::fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(lock)
+}
+
+/// Restrict the data root to SYSTEM + the current user. Best-effort: failure
+/// leaves inherited ACLs in place rather than blocking startup.
+#[cfg(not(test))]
+fn harden_data_acl(root: &Path) {
+    if env::var_os("RIOT_SWITCHER_PREVIEW").is_some_and(|value| value == "1") {
+        return;
+    }
+    let user = env::var_os("USERNAME").unwrap_or_default();
+    if user.is_empty() {
+        return;
+    }
+    let domain = env::var_os("USERDOMAIN").unwrap_or_default();
+    let principal = if domain.is_empty() || domain == user {
+        user.to_string_lossy().into_owned()
+    } else {
+        format!("{}\\{}", domain.to_string_lossy(), user.to_string_lossy())
+    };
+    let _ = crate::session::system_command("icacls.exe")
+        .arg(root)
+        .args(["/inheritance:r", "/grant:r", "SYSTEM:F"])
+        .arg(format!("{principal}:F"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(test)]
+fn harden_data_acl(_root: &Path) {}
+
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    use std::io::Read as _;
+    let file = match File::open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_JSON + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_JSON {
+        return Err(invalid("A Riot Switcher data file is too large."));
+    }
     serde_json::from_slice(&bytes).map(Some).map_err(|error| {
         io::Error::new(
             ErrorKind::InvalidData,
@@ -521,5 +645,7 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     }
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
+    // Best-effort directory sync so the rename itself survives power loss.
+    let _ = File::open(parent).and_then(|dir| dir.sync_all());
     Ok(())
 }

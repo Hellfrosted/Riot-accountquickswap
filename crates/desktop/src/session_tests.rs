@@ -34,6 +34,13 @@ impl Fixture {
             b"keep if absent",
         )?;
         fs::write(saved_next.join(SESSION), b"next snapshot")?;
+        for (directory, token) in [
+            (&saved_previous, b"previous token" as &[u8]),
+            (&saved_next, b"next token"),
+        ] {
+            fs::create_dir(directory.join("Sessions"))?;
+            fs::write(directory.join("Sessions/token"), token)?;
+        }
 
         let client = RiotClient {
             install: root.join("install"),
@@ -45,6 +52,9 @@ impl Fixture {
         let live = client.local.join(LIVE);
         fs::create_dir_all(live.parent().unwrap())?;
         fs::write(live, b"running session")?;
+        let live_sessions = client.local.join("Riot Games/Riot Client/Data/Sessions");
+        fs::create_dir_all(&live_sessions)?;
+        fs::write(live_sessions.join("token"), b"running token")?;
         fs::create_dir_all(client.install.join("Config"))?;
         fs::write(client.install.join("Config/client.config.yaml"), b"stale")?;
         Ok(Self {
@@ -63,8 +73,10 @@ impl Fixture {
             Some(self.next.clone()),
             trusted.map(str::to_owned),
             &Mutex::new(None),
+            &AtomicBool::new(false),
             |_| {},
         )
+        .map(|(owner, _warnings)| owner)
     }
 }
 
@@ -113,7 +125,14 @@ fn benchmark_switch() -> io::Result<()> {
             fixture.client.stop = if mode == 0 {
                 || baseline_stop(&fixture_image())
             } else {
-                || stop_processes(&[&fixture_image()], process_snapshot)
+                || {
+                    confirm_shutdown(
+                        &[&fixture_image()],
+                        process_snapshot_with_paths,
+                        |_| true,
+                        kill_process_trees,
+                    )
+                }
             };
             let exe = fixture._temp.path().join(fixture_image());
             fs::copy(system_command("ping.exe").get_program(), &exe)?;
@@ -152,7 +171,8 @@ fn benchmark_switch() -> io::Result<()> {
 fn clean_shutdown_does_not_spawn_taskkill() -> io::Result<()> {
     confirm_shutdown(
         &["fixture.exe"],
-        || Ok(vec![("unrelated.exe".into(), 1)]),
+        || Ok(vec![("unrelated.exe".into(), 1, PathBuf::new())]),
+        |_| true,
         |_| panic!("nothing to stop"),
     )
 }
@@ -167,13 +187,18 @@ fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Resu
             let scan = scans.get();
             scans.set(scan + 1);
             if scan == 1 || (scan >= 3 && kills.get() < 2) {
-                Ok(vec![("Fixture.EXE".into(), 1)])
+                Ok(vec![("Fixture.EXE".into(), 1, PathBuf::new())])
             } else {
                 Ok(Vec::new())
             }
         },
+        |_| true,
         |running| {
-            assert_eq!(running, ["fixture.exe"]);
+            let names: Vec<String> = running
+                .iter()
+                .map(|(name, _)| name.to_ascii_lowercase())
+                .collect();
+            assert_eq!(names, ["fixture.exe"]);
             kills.set(kills.get() + 1);
             Ok(())
         },
@@ -183,10 +208,33 @@ fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Resu
 }
 
 #[test]
+fn same_named_process_outside_a_riot_folder_is_not_a_target() {
+    let processes = vec![
+        (
+            "LeagueClient.exe".into(),
+            7,
+            PathBuf::from(r"C:\Temp\LeagueClient.exe"),
+        ),
+        (
+            "LeagueClient.exe".into(),
+            9,
+            PathBuf::from(r"C:\Riot Games\League of Legends\LeagueClient.exe"),
+        ),
+    ];
+    assert_eq!(
+        riot_targets(&processes, PROCESSES),
+        [("LeagueClient.exe".to_owned(), 9)]
+    );
+}
+
+#[test]
 fn trusted_switch_saves_previous_and_restores_next_before_launch() -> io::Result<()> {
     let mut fixture = Fixture::new()?;
-    fixture.client.launch = |client, pbe, _| {
-        assert!(pbe, "explicit PBE must override the global Live default");
+    fixture.client.launch = |client, patchline, _| {
+        assert!(
+            patchline.is_pbe(),
+            "explicit PBE must override the global Live default"
+        );
         assert_eq!(fs::read(client.local.join(LIVE))?, b"next snapshot");
         let root = client.install.parent().unwrap();
         let config = fs::read(root.join("store/data/configs.json"))?;
@@ -200,6 +248,21 @@ fn trusted_switch_saves_previous_and_restores_next_before_launch() -> io::Result
     assert_eq!(
         fs::read(fixture.saved_previous.join(SESSION))?,
         b"running session"
+    );
+    assert_eq!(
+        fs::read(fixture.saved_previous.join("Sessions/token"))?,
+        b"running token",
+        "the Sessions token store must be captured"
+    );
+    assert_eq!(
+        fs::read(
+            fixture
+                .client
+                .local
+                .join("Riot Games/Riot Client/Data/Sessions/token")
+        )?,
+        b"next token",
+        "the Sessions token store must be restored"
     );
     assert_eq!(
         fs::read(fixture.saved_previous.join("client.settings.yaml"))?,

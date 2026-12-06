@@ -1,5 +1,5 @@
 use super::{Skin, Theme, action, button, color, heading, pick_backup, pick_client, radio_choice};
-use crate::{Deletion, Desktop, audio::Cue, language};
+use crate::{BackupAction, Deletion, Desktop, audio::Cue, language};
 use fluent_bundle::FluentArgs;
 use rune::{Color, El, HasPopup, Key, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
 use serde_json::json;
@@ -207,7 +207,7 @@ fn config_picker(
     };
     let &(id, value) = options
         .iter()
-        .find(|(id, _)| *id == selected || id.replace('_', "-").eq_ignore_ascii_case(selected))
+        .find(|(id, _)| *id == selected)
         .unwrap_or(&options[0]);
     dropdown(
         key,
@@ -538,10 +538,21 @@ fn sync(s: &Desktop, t: &Theme) -> El {
 }
 
 fn settings_source(s: &Desktop, t: &Theme, label: &'static str, key: &'static str) -> El {
+    // Read through the operation snapshot like every neighbouring control;
+    // the store itself is moved into the worker while an operation runs.
     let selected = s
-        .store
-        .as_ref()
-        .and_then(|store| crate::preferences::source_profile(store, key));
+        .config(key)
+        .as_str()
+        .and_then(|directory| {
+            s.profiles()
+                .iter()
+                .find(|profile| profile.directory_name == directory)
+        })
+        .or_else(|| {
+            s.store
+                .as_ref()
+                .and_then(|store| crate::preferences::source_profile(store, key))
+        });
     if s.profiles().is_empty() {
         return setting_row(
             label,
@@ -602,13 +613,17 @@ fn data(t: &Theme) -> El {
                             button("export-backup", "export-backup", t)
                                 .press_on_return()
                                 .child(t.label("export-backup", 15.0, t.foreground))
-                                .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, true)),
+                                .on_press_tx(|s: &mut Desktop, tx| {
+                                    pick_backup(s, tx, BackupAction::Export)
+                                }),
                         )
                         .child(
                             button("import-backup", "restore-backup", t)
                                 .press_on_return()
                                 .child(t.label("restore-backup", 15.0, t.foreground))
-                                .on_press_tx(|s: &mut Desktop, tx| pick_backup(s, tx, false)),
+                                .on_press_tx(|s: &mut Desktop, tx| {
+                                    pick_backup(s, tx, BackupAction::Restore)
+                                }),
                         ),
                     t,
                 ))

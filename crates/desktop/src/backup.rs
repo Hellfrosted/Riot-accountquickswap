@@ -54,9 +54,9 @@ fn keys(
 }
 
 fn seal(plain: &[u8], password: &str, mut out: impl Write) -> io::Result<()> {
-    if password.chars().count() < 8 {
+    if password.chars().count() < 12 {
         return Err(invalid(
-            "Use at least eight characters for the backup password.",
+            "Use at least twelve characters for the backup password.",
         ));
     }
     let mut salt = [0; 16];

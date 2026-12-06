@@ -1,8 +1,8 @@
 use crate::{
-    file_change::{FileChange, apply_changes, exists_as},
-    store::{Profile, Store},
+    file_change::{FileChange, apply_changes, exists_as, recover_orphans},
+    store::{Patchline, Profile, Store},
 };
-pub use riot_processes::process_snapshot;
+pub use riot_processes::{process_snapshot, process_snapshot_with_paths};
 use riot_storage::contained_path;
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use serde_json::json;
@@ -12,7 +12,10 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -21,6 +24,8 @@ const CLIENT_EXE: &str = "RiotClientServices.exe";
 pub const OWNER_KEY: &str = "LastRunningProfile";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Clients and lobbies the switcher may close. Actual games are never killed:
+/// a switch attempted mid-match is refused instead (see GAME_PROCESSES).
 const PROCESSES: &[&str] = &[
     CLIENT_EXE,
     "Riot Client.exe",
@@ -29,6 +34,8 @@ const PROCESSES: &[&str] = &[
     "LeagueClient.exe",
     "LeagueClientUx.exe",
     "LeagueClientUxRender.exe",
+];
+const GAME_PROCESSES: &[&str] = &[
     "LeagueofLegends.exe",
     "VALORANT.exe",
     "VALORANT-Win64-Shipping.exe",
@@ -55,7 +62,7 @@ struct RiotClient {
     local: PathBuf,
     league: fn(&Path, bool) -> Option<PathBuf>,
     stop: fn() -> io::Result<()>,
-    launch: fn(&Self, bool, Option<&crate::presence::Proxy>) -> io::Result<()>,
+    launch: fn(&Self, Patchline, Option<&crate::presence::Proxy>) -> io::Result<()>,
 }
 
 impl RiotClient {
@@ -80,22 +87,30 @@ impl RiotClient {
     }
 
     fn league_for(&self, store: &Store, profile: &Profile) -> Option<PathBuf> {
-        let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
+        let pbe =
+            Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
         (self.league)(&self.install, pbe)
     }
 
-    fn launch(&self, pbe: bool, proxy: Option<&crate::presence::Proxy>) -> io::Result<()> {
-        let mut launcher = Command::new(self.install.join(CLIENT_EXE));
-        // Electron-based hosts can pass this to us; Riot's Electron UI needs normal app mode.
-        launcher.env_remove("ELECTRON_RUN_AS_NODE");
-        launcher.current_dir(&self.install).args([
-            "--launch-product=league_of_legends",
-            if pbe {
-                "--launch-patchline=pbe"
-            } else {
-                "--launch-patchline=live"
-            },
-        ]);
+    fn launch(
+        &self,
+        patchline: Patchline,
+        proxy: Option<&crate::presence::Proxy>,
+    ) -> io::Result<()> {
+        let executable = self.install.join(CLIENT_EXE);
+        verify_riot_signature(&executable)?;
+        let mut launcher = Command::new(executable);
+        // Electron-based hosts can pass these to us; Riot's Electron UI needs
+        // normal app mode, and inherited NODE_* hooks must not reach it either.
+        for (key, _) in env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("ELECTRON_") || key == "NODE_OPTIONS" || key == "NODE_PATH" {
+                launcher.env_remove(key.as_ref());
+            }
+        }
+        launcher
+            .current_dir(&self.install)
+            .args(["--launch-product=league_of_legends", patchline.launch_arg()]);
         if let Some(proxy) = proxy {
             launcher.arg(proxy.launch_arg());
         }
@@ -107,8 +122,32 @@ impl RiotClient {
         Ok(())
     }
 
-    fn session_files(&self, profile: &Path, restoring: bool) -> io::Result<()> {
+    /// Save the live session into `directory`. Token files are strict — any
+    /// failure aborts before publication. Game settings are best-effort: a
+    /// settings-format drift must never wedge account switching, so those
+    /// failures come back as warnings instead.
+    fn capture(
+        &self,
+        store: &Store,
+        profile: &Profile,
+        directory: &Path,
+    ) -> io::Result<Vec<String>> {
+        let mut warnings = self.session_files(directory, false)?;
+        if let Some(league) = self.league_for(store, profile)
+            && let Err(error) = crate::preferences::capture_league(store, &league, profile)
+        {
+            warnings.push(format!("League settings were not saved. {error}"));
+        }
+        if let Err(error) = crate::game_settings::capture(store, &self.local, profile) {
+            warnings.push(format!("Game settings were not saved. {error}"));
+        }
+        Ok(warnings)
+    }
+
+    fn session_files(&self, profile: &Path, restoring: bool) -> io::Result<Vec<String>> {
+        let mut warnings = Vec::new();
         let mut staged = Vec::new();
+        let mut recovered_parents: Vec<PathBuf> = Vec::new();
         for (name, relative, directory) in SESSION_FILES {
             let live_root = if relative.starts_with("Config/") {
                 &self.install
@@ -122,16 +161,64 @@ impl RiotClient {
             } else {
                 (live, saved)
             };
+            // Undo any publication a crash interrupted here before reading or
+            // replacing these files (parents are few; scan each once).
+            if let Some(parent) = destination.parent()
+                && !recovered_parents.iter().any(|seen| seen == parent)
+            {
+                recover_orphans(parent);
+                recovered_parents.push(parent.to_path_buf());
+            }
             let present = exists_as(&source, directory)?;
             if !present && !restoring {
+                warnings.push(format!(
+                    "{name} was not found in the running client, so the saved copy was kept."
+                ));
+                continue;
+            }
+            if !restoring
+                && !directory
+                && present
+                && fs::metadata(&source).is_ok_and(|metadata| metadata.len() == 0)
+            {
+                warnings.push(format!(
+                    "{name} is empty in the running client, so the saved copy was kept."
+                ));
                 continue;
             }
             if let Some(change) = FileChange::stage(&source, destination, present, directory)? {
                 staged.push(change);
             }
         }
-        apply_changes(&mut staged)
+        apply_changes(&mut staged)?;
+        Ok(warnings)
     }
+}
+
+/// The install directory is writable by every local user on a default Riot
+/// install, and discovery trusts paths from a JSON file in that same ACL
+/// domain. A filename check is therefore not authentication: refuse to run
+/// anything that is not a validly Riot-signed executable.
+fn verify_riot_signature(executable: &Path) -> io::Result<()> {
+    let output = system_command(r"WindowsPowerShell\v1.0\powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; \
+             if ($s.Status -ne 'Valid') { exit 1 }; \
+             $s.SignerCertificate.Subject",
+        ])
+        .arg(executable)
+        .output()?;
+    let subject = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || !subject.contains("Riot Games") {
+        return Err(invalid(
+            "RiotClientServices.exe is not signed by Riot Games, so it was not started. \
+             Reinstall the Riot Client or set its folder in Settings.",
+        ));
+    }
+    Ok(())
 }
 
 pub fn installation(store: &Store) -> Option<PathBuf> {
@@ -168,10 +255,19 @@ pub fn change(
     next: Option<Profile>,
     trusted_owner: Option<String>,
     presence: &Mutex<Option<crate::presence::Proxy>>,
+    cancel: &AtomicBool,
     progress: impl Fn(&'static str),
-) -> io::Result<Option<String>> {
+) -> io::Result<(Option<String>, Vec<String>)> {
     let client = RiotClient::from_store(store)?;
-    change_with(&client, store, next, trusted_owner, presence, progress)
+    change_with(
+        &client,
+        store,
+        next,
+        trusted_owner,
+        presence,
+        cancel,
+        progress,
+    )
 }
 
 // The same lifecycle and filesystem code runs with fake process calls in tests.
@@ -181,8 +277,9 @@ fn change_with(
     next: Option<Profile>,
     trusted_owner: Option<String>,
     presence: &Mutex<Option<crate::presence::Proxy>>,
+    cancel: &AtomicBool,
     progress: impl Fn(&'static str),
-) -> io::Result<Option<String>> {
+) -> io::Result<(Option<String>, Vec<String>)> {
     let saved_owner = store.config(OWNER_KEY).as_str().unwrap_or_default();
     let previous_profile = trusted_owner
         .as_deref()
@@ -202,45 +299,70 @@ fn change_with(
         .as_ref()
         .map(|profile| store.profile_directory(&profile.directory_name))
         .transpose()?;
+    // A previous run may have died mid-publication: put the pre-switch files
+    // back before anything reads the live session as a source of truth.
+    for parent in [
+        client.local.join("Riot Games/Riot Client/Data"),
+        client.local.join("Riot Games/Riot Client/Config"),
+        client.install.join("Config"),
+    ] {
+        recover_orphans(&parent);
+    }
     let mut stage = begin();
     let mut incoming_proxy = None;
+    let mut warnings = Vec::new();
+    let mut restore_started = false;
     loop {
+        // Cancellation is only honored before restoration begins; afterwards
+        // the switch must finish or the live files stay a hybrid.
+        if !restore_started && cancel.load(Ordering::Relaxed) {
+            return Err(invalid("Switch cancelled."));
+        }
         match stage {
             Stage::StopProcesses => {
                 progress("Closing games and clients…");
                 (client.stop)()?;
-                presence
-                    .lock()
-                    .map_err(|_| invalid("The presence worker is unavailable."))?
-                    .take();
+                match presence.lock() {
+                    Ok(mut guard) => {
+                        guard.take();
+                    }
+                    Err(poisoned) => {
+                        poisoned.into_inner().take();
+                    }
+                }
             }
             Stage::SavePrevious => {
                 progress("Saving the current session…");
-                let directory = previous
-                    .as_deref()
+                let (profile, directory) = previous_profile
+                    .as_ref()
+                    .zip(previous.as_deref())
                     .ok_or_else(|| invalid("Missing current session folder."))?;
-                client.session_files(directory, false)?;
-                if let Some(profile) = &previous_profile {
-                    if let Some(league) = client.league_for(store, profile) {
-                        crate::preferences::capture_league(store, &league, profile)?;
-                    }
-                    crate::game_settings::capture(store, &client.local, profile)?;
-                }
+                warnings.extend(client.capture(store, profile, directory)?);
             }
             Stage::ClearOwner => store.set_config(OWNER_KEY, json!(""))?,
             Stage::RestoreNext => {
+                restore_started = true;
                 progress("Restoring the selected session…");
                 let directory = next_directory
                     .as_deref()
                     .ok_or_else(|| invalid("Missing next session folder."))?;
-                client.session_files(directory, true)?;
+                warnings.extend(client.session_files(directory, true)?);
                 if let Some(profile) = &next {
-                    if let Some(league) = client.league_for(store, profile) {
-                        crate::preferences::deploy_league(store, &league, profile)?;
+                    if let Some(league) = client.league_for(store, profile)
+                        && let Err(error) =
+                            crate::preferences::deploy_league(store, &league, profile)
+                    {
+                        warnings.push(format!("League settings were not applied. {error}"));
                     }
-                    crate::preferences::deploy_riot(store, &client.local, profile)?;
+                    if let Err(error) =
+                        crate::preferences::deploy_riot(store, &client.local, profile)
+                    {
+                        warnings.push(format!("Riot settings were not applied. {error}"));
+                    }
                 }
-                crate::game_settings::deploy(store, &client.local)?;
+                if let Err(error) = crate::game_settings::deploy(store, &client.local) {
+                    warnings.push(format!("Game settings were not applied. {error}"));
+                }
                 if store.config("AppearOffline").as_bool() == Some(true) {
                     incoming_proxy = Some(crate::presence::Proxy::start()?);
                 }
@@ -256,17 +378,24 @@ fn change_with(
                 let profile = next
                     .as_ref()
                     .ok_or_else(|| invalid("Missing next profile."))?;
-                let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
-                if let Err(error) = (client.launch)(client, pbe, incoming_proxy.as_ref()) {
+                let patchline =
+                    Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false));
+                if let Err(error) = (client.launch)(client, patchline, incoming_proxy.as_ref()) {
                     store.set_config(OWNER_KEY, json!(""))?;
                     return Err(error);
                 }
-                *presence
-                    .lock()
-                    .map_err(|_| invalid("The presence worker is unavailable."))? =
-                    incoming_proxy.take();
+                match presence.lock() {
+                    Ok(mut guard) => {
+                        *guard = incoming_proxy.take();
+                    }
+                    Err(poisoned) => {
+                        *poisoned.into_inner() = incoming_proxy.take();
+                    }
+                }
             }
-            Stage::Finished => return Ok(next.map(|profile| profile.profile_name)),
+            Stage::Finished => {
+                return Ok((next.map(|profile| profile.profile_name), warnings));
+            }
         }
         stage = after_success(stage, previous.is_some(), next.is_some());
     }
@@ -280,58 +409,112 @@ pub fn save_running(store: &Store, owner: Option<&str>) -> io::Result<()> {
             .iter()
             .find(|profile| profile.profile_name == owner)
     {
-        let client = RiotClient::from_store(store)?;
-        client.session_files(&store.profile_directory(&profile.directory_name)?, false)?;
-        if let Some(league) = client.league_for(store, profile) {
-            crate::preferences::capture_league(store, &league, profile)?;
+        // The trusted string says who we launched; LCU says who is actually
+        // signed in. A positive mismatch (manual account swap while we ran)
+        // must never be captured over this profile. Unknown identity keeps
+        // the trusted-string path.
+        let expected = profile
+            .extra
+            .get("summoner_name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.is_empty());
+        if let (Some(expected), Some(live)) =
+            (expected, crate::lcu::current_summoner_name(store, profile))
+            && live != expected
+        {
+            return Ok(());
         }
-        crate::game_settings::capture(store, &client.local, profile)?;
+        let client = RiotClient::from_store(store)?;
+        client.capture(
+            store,
+            profile,
+            &store.profile_directory(&profile.directory_name)?,
+        )?;
     }
     Ok(())
 }
 
+/// A process only counts as a Riot process when its executable actually lives
+/// under a "Riot Games" folder — a renamed binary must neither be killed nor
+/// block switching.
+fn under_riot_games(path: &Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|text| text.eq_ignore_ascii_case("Riot Games"))
+    })
+}
+
+fn riot_targets(processes: &[(String, u32, PathBuf)], images: &[&str]) -> Vec<(String, u32)> {
+    processes
+        .iter()
+        .filter(|(image, _, path)| {
+            images.iter().any(|name| image.eq_ignore_ascii_case(name)) && under_riot_games(path)
+        })
+        .map(|(image, pid, _)| (image.clone(), *pid))
+        .collect()
+}
+
 fn stop_riot() -> io::Result<()> {
-    stop_processes(PROCESSES, process_snapshot)
-}
-
-fn stop_processes(
-    images: &[&str],
-    snapshot: impl Fn() -> io::Result<Vec<(String, u32)>>,
-) -> io::Result<()> {
-    confirm_shutdown(images, snapshot, kill_process_trees)
-}
-
-fn kill_process_trees(images: &[&str]) -> io::Result<()> {
-    let mut kill = system_command("taskkill.exe");
-    kill.args(["/F", "/T"]);
-    for image in images {
-        kill.args(["/IM", image]);
+    let processes = process_snapshot_with_paths()?;
+    if !riot_targets(&processes, GAME_PROCESSES).is_empty() {
+        return Err(invalid(
+            "Close League of Legends or VALORANT before switching accounts.",
+        ));
     }
-    // A process can exit between the snapshot and taskkill. Verify the actual
-    // result with another snapshot rather than trusting the command's status.
-    let _ = kill.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    // Graceful first (WM_CLOSE via taskkill without /F); survivors are
+    // force-killed by PID in confirm_shutdown.
+    for (_, pid) in riot_targets(&processes, PROCESSES) {
+        let _ = system_command("taskkill.exe")
+            .args(["/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    thread::sleep(Duration::from_millis(1500));
+    confirm_shutdown(
+        PROCESSES,
+        process_snapshot_with_paths,
+        under_riot_games,
+        kill_process_trees,
+    )
+}
+
+fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
+    for (_, pid) in targets {
+        // A process can exit between the snapshot and taskkill. The caller
+        // verifies the actual result with another snapshot rather than
+        // trusting the command's status.
+        let _ = system_command("taskkill.exe")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+    }
     Ok(())
 }
 
 fn confirm_shutdown(
     images: &[&str],
-    snapshot: impl Fn() -> io::Result<Vec<(String, u32)>>,
-    kill: impl Fn(&[&str]) -> io::Result<()>,
+    snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf)>>,
+    validate_path: impl Fn(&Path) -> bool,
+    kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
 ) -> io::Result<()> {
     const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
     const RETRY_INTERVAL: Duration = Duration::from_millis(500);
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut clear = false;
     let mut next_kill = Instant::now();
-    let mut running = Vec::with_capacity(images.len());
     while Instant::now() < deadline {
         let processes = snapshot()?;
-        running.clear();
-        running.extend(images.iter().copied().filter(|name| {
-            processes
-                .iter()
-                .any(|(image, _)| image.eq_ignore_ascii_case(name))
-        }));
+        let running: Vec<(String, u32)> = processes
+            .iter()
+            .filter(|(image, _, path)| {
+                images.iter().any(|name| image.eq_ignore_ascii_case(name)) && validate_path(path)
+            })
+            .map(|(image, pid, _)| (image.clone(), *pid))
+            .collect();
         if running.is_empty() {
             if clear {
                 return Ok(());
@@ -353,8 +536,11 @@ fn confirm_shutdown(
 }
 
 pub fn system_command(program: &str) -> Command {
-    let system =
-        env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    // A relative or hostile SystemRoot must not redirect System32 tooling.
+    let system = env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let mut command = Command::new(system.join("System32").join(program));
     command.creation_flags(CREATE_NO_WINDOW);
     command

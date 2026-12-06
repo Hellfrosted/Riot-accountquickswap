@@ -195,12 +195,8 @@ impl Gallery {
             .filter(move |path| Self::classify_preset(path) == Some(self))
     }
 
-    pub(crate) fn for_preset(path: &str) -> Option<Self> {
-        Self::find_preset(path).map(|(gallery, _)| gallery)
-    }
-
     pub(crate) fn find_preset(path: &str) -> Option<(Self, &'static str)> {
-        let &(preset, _) = PRESETS.iter().find(|&&(preset, _)| preset == path)?;
+        let (preset, _) = preset_asset(path)?;
         Some((Self::classify_preset(preset)?, preset))
     }
 
@@ -217,6 +213,10 @@ impl Gallery {
             _ => None,
         }
     }
+}
+
+fn preset_asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    PRESETS.iter().copied().find(|&(preset, _)| preset == path)
 }
 
 pub(crate) fn preset_title(path: &str) -> Cow<'static, str> {
@@ -267,18 +267,19 @@ fn all_presets_are_unique_and_browsable_in_four_galleries() {
     let mut counts = [0; Gallery::ALL.len()];
     for (path, _) in PRESETS {
         assert!(paths.insert(*path), "duplicate preset: {path}");
+        let (gallery, _) =
+            Gallery::find_preset(path).expect("every shipped preset belongs to a gallery");
         let index = Gallery::ALL
             .iter()
-            .position(|&gallery| Some(gallery) == Gallery::for_preset(path))
-            .expect("every shipped preset belongs to a gallery");
+            .position(|&item| item == gallery)
+            .unwrap();
         counts[index] += 1;
     }
     assert!(counts.iter().all(|count| *count > 0));
     for path in ["preset/9.webp", "preset/league-ekko.webp"] {
-        assert!(paths.contains(path));
-        assert_eq!(Gallery::for_preset(path), Some(Gallery::League));
+        assert_eq!(Gallery::find_preset(path), Some((Gallery::League, path)));
     }
-    assert_eq!(Gallery::for_preset("preset/tft-unshipped.webp"), None);
+    assert_eq!(Gallery::find_preset("preset/tft-unshipped.webp"), None);
 }
 
 #[cfg(test)]
@@ -340,12 +341,11 @@ impl Assets {
     pub fn new(waker: Waker) -> Self {
         let cache = Arc::new(ImageCache::new(waker));
         // Rune runs headless frames on a virtual clock, while image workers use wall time.
-        let headless = cfg!(debug_assertions)
-            && std::env::args_os().any(|arg| {
-                ["--snap", "--tree", "--script"]
-                    .iter()
-                    .any(|flag| arg == *flag)
-            });
+        let headless = std::env::args_os().any(|arg| {
+            ["--snap", "--tree", "--script"]
+                .iter()
+                .any(|flag| arg == *flag)
+        });
         let assets = Self {
             // The 880-DIP backdrop and the cards share one decoded image.
             default_background: cache.load_scaled(
@@ -373,15 +373,26 @@ impl Assets {
     }
 
     pub fn preset_background(&self, location: &str) -> Option<Image> {
-        let (_, bytes) = PRESETS.iter().find(|(name, _)| *name == location)?;
-        let image = self.cache.load_scaled(*bytes, 420.0, 2.0);
+        let (_, bytes) = preset_asset(location)?;
+        let image = self.cache.load_scaled(bytes, 420.0, 2.0);
         self.wait_for_fixture(&image);
         Some(image)
     }
 
     pub fn local_background(cache: &ImageCache, root: &Path, location: &str) -> Option<Image> {
         let path = Store::local_background_at(root, location).ok()??;
-        let bytes = fs::read(path).ok()?;
+        // Same bound as uploads: a restored backup must not be able to make
+        // the accounts screen read an unbounded file into memory.
+        const MAX_IMAGE: u64 = 16 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .ok()?
+            .take(MAX_IMAGE + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_IMAGE {
+            return None;
+        }
         Some(cache.load_scaled(bytes, 420.0, 2.0))
     }
 
@@ -389,8 +400,8 @@ impl Assets {
         if Gallery::classify_preset(location) != Some(gallery) {
             return None;
         }
-        let (_, bytes) = PRESETS.iter().find(|(name, _)| *name == location)?;
-        let image = self.cache.load_scaled(*bytes, 224.0, 1.5);
+        let (_, bytes) = preset_asset(location)?;
+        let image = self.cache.load_scaled(bytes, 224.0, 1.5);
         self.wait_for_fixture(&image);
         Some(image)
     }

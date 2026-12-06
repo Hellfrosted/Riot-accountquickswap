@@ -33,9 +33,9 @@ workflow runs `./scripts/check.ps1`, the same gate as the local hook.
 | `choose_slot` | Returns the first vacant index or the snapshot length. Every earlier index is occupied. |
 | `safe_component` | Recognizes 1–128 bytes drawn from ASCII letters, digits, `_` and `-`. |
 | `paths::is_relative_path` | Recognizes relative paths with nonempty components, excludes forbidden filename bytes and excludes components ending in a dot or a space. The single-component mode excludes separators. |
-| `lifecycle::begin` and `after_success` | Start with process shutdown. Each successful transition advances. A previous session can be saved only after shutdown. Restore follows owner clearance. Launch follows restoration and recording the new owner. |
+| `lifecycle::begin` and `after_success` | Pure transition table: transitions advance in order; within the switch loop, a previous session can be saved only after shutdown, restore follows owner clearance, and launch follows restoration and recording the new owner. (The exit-time `save_running` capture is a separate, deliberately limited path outside this machine; it never runs during a switch.) |
 | `settings::league_role` | Distinguishes personal, source, follower and unconfigured settings. Only the selected profile receives the source role when sharing is enabled. |
-| `video::decimal_token` and `replace_value` | Accepted numbers include at least one ASCII digit and at most one permitted dot. Splicing preserves the exact bytes before and after the selected range. |
+| `video::decimal_token` and `replace_value` | Accepted numbers include at least one ASCII digit and at most one permitted dot (soundness only: some valid numbers may be rejected). Splicing preserves the exact bytes before and after the selected range. |
 | `backup::ciphertext_range` and `allowed_kdf_iterations` | Recognize a 49-byte header followed by one or more complete AES blocks and a 32-byte tag; bound the accepted PBKDF2 work factors. |
 
 The proof input for allocation is an occupancy snapshot. The Windows adapter

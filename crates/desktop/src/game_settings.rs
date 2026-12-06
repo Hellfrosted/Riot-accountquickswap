@@ -12,7 +12,12 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+/// Snapshots older than this are refused at deploy time rather than silently
+/// overwriting current settings with months-old values.
+const MAX_SNAPSHOT_AGE_SECS: u64 = 90 * 24 * 60 * 60;
 
 const MAX_INI_BYTES: u64 = 4 * 1024 * 1024;
 const SCALABILITY: &str = "scalabilitygroups";
@@ -233,6 +238,17 @@ struct Entry {
 struct Snapshot {
     target: Target,
     values: BTreeMap<String, String>,
+    #[serde(default)]
+    source_directory: String,
+    #[serde(default)]
+    captured_at_unix: u64,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn entries(target: Target, ini: &str) -> BTreeMap<String, Option<Entry>> {
@@ -311,7 +327,12 @@ fn capture_text(target: Target, ini: &str) -> Snapshot {
             entry.kind.accepts(value).then(|| (key, value.to_owned()))
         })
         .collect();
-    Snapshot { target, values }
+    Snapshot {
+        target,
+        values,
+        source_directory: String::new(),
+        captured_at_unix: 0,
+    }
 }
 
 fn merge_text(target: Target, ini: &str, snapshot: Snapshot) -> Option<String> {
@@ -391,7 +412,11 @@ pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()
         let Some(ini) = read_settings(&target.file(local)?)? else {
             continue;
         };
-        let snapshot = capture_text(target, &ini);
+        let mut snapshot = capture_text(target, &ini);
+        snapshot
+            .source_directory
+            .clone_from(&previous.directory_name);
+        snapshot.captured_at_unix = now_unix();
         if !snapshot.values.is_empty() {
             write_json(&target.snapshot(store, previous)?, &snapshot)?;
         }
@@ -417,9 +442,14 @@ fn deploy_with(store: &Store, local: &Path, stopped: impl Fn(Target) -> bool) ->
         let Some(original) = read_settings(&path)? else {
             continue;
         };
-        let Some(snapshot) = read_json(&target.snapshot(store, source)?)? else {
+        let Some(snapshot): Option<Snapshot> = read_json(&target.snapshot(store, source)?)? else {
             continue;
         };
+        if snapshot.captured_at_unix != 0
+            && now_unix().saturating_sub(snapshot.captured_at_unix) > MAX_SNAPSHOT_AGE_SECS
+        {
+            continue;
+        }
         let Some(updated) = merge_text(target, &original, snapshot) else {
             continue;
         };

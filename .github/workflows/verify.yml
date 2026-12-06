@@ -1,6 +1,12 @@
-name: Optional Windows check
+name: Windows check
 
 on:
+  push:
+  pull_request:
+  schedule:
+    # Weekly full gate so the shipped release profile (fat LTO) is compiled
+    # by automation, not only when someone remembers to run -Full locally.
+    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -9,7 +15,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -21,4 +27,8 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update
       - name: Run the same check as the local hook
+        if: github.event_name != 'schedule'
         run: ./scripts/check.ps1
+      - name: Run the full check including release builds
+        if: github.event_name == 'schedule'
+        run: ./scripts/check.ps1 -Full

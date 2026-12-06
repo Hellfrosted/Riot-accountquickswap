@@ -10,6 +10,12 @@ lto = "fat"
 codegen-units = 4
 strip = "debuginfo"
 
+# Optimized local builds without whole-program LTO.
+[profile.fast-release]
+inherits = "release"
+incremental = true
+lto = "off"
+
 # Rune uses these forked crates for its renderer, window host, text and accessibility.
 # Cargo applies patches only from the consuming workspace root.
 [patch.crates-io]

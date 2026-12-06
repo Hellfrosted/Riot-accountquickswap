@@ -9,6 +9,18 @@ use std::{
 };
 
 pub fn clean_logs(store: &Store) -> io::Result<String> {
+    // Purging while Riot is writing logs invites torn files and half-deleted
+    // crash bundles; refuse until the client is closed.
+    if session::process_snapshot().is_ok_and(|processes| {
+        processes
+            .iter()
+            .any(|(image, _)| image.eq_ignore_ascii_case("RiotClientServices.exe"))
+    }) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Close the Riot Client before cleaning its logs.",
+        ));
+    }
     let mut roots = HashSet::new();
     if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         for relative in [
@@ -98,7 +110,9 @@ pub fn vanguard(start: bool) -> io::Result<String> {
     }
     if start {
         let program_files = env::var_os("ProgramFiles")
-            .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
         let tray = program_files.join("Riot Vanguard/vgtray.exe");
         if tray.is_file() {
             Command::new(tray)
@@ -109,9 +123,20 @@ pub fn vanguard(start: bool) -> io::Result<String> {
         }
         Ok("Vanguard started".into())
     } else {
-        let _ = session::system_command("taskkill.exe")
-            .args(["/IM", "vgtray.exe", "/F"])
-            .output()?;
+        if let Ok(processes) = session::process_snapshot_with_paths() {
+            for (_, pid, _) in processes.iter().filter(|(image, _, path)| {
+                image.eq_ignore_ascii_case("vgtray.exe")
+                    && path.components().any(|c| {
+                        c.as_os_str()
+                            .to_str()
+                            .is_some_and(|t| t.eq_ignore_ascii_case("Riot Vanguard"))
+                    })
+            }) {
+                let _ = session::system_command("taskkill.exe")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .output();
+            }
+        }
         Ok("Vanguard stopped".into())
     }
 }

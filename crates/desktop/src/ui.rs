@@ -152,12 +152,12 @@ fn game_theme(style: &str) -> bool {
     matches!(style, "league_client" | "valorant" | "tft" | "2xko")
 }
 
-fn light_theme(s: &Desktop) -> bool {
-    game_theme(ui_style(s)) && s.config("ThemeMode").as_str() == Some("light")
+fn light_theme(s: &Desktop, style: &str) -> bool {
+    game_theme(style) && s.config("ThemeMode").as_str() == Some("light")
 }
 
 pub(crate) fn color_scheme(s: &Desktop) -> rune::ColorScheme {
-    if light_theme(s) {
+    if light_theme(s, ui_style(s)) {
         rune::ColorScheme::Light
     } else {
         rune::ColorScheme::Dark
@@ -172,7 +172,7 @@ impl Theme {
     fn for_style(s: &Desktop, style: &str) -> Self {
         let skin = Skin::from_style(style);
         let (_, accent) = selected_accent(s);
-        let light = game_theme(style) && s.config("ThemeMode").as_str() == Some("light");
+        let light = light_theme(s, style);
         let [background, rail, panel, edge, foreground, muted, accent] = match (style, light) {
             ("league_client", false) => [
                 "#010a13", "#060f1c", "#0b1927", "#746349", "#f0e6d2", "#a09b8c", "#c8aa6e",
@@ -311,36 +311,28 @@ fn heading(title: &str, t: &Theme) -> El {
     let label = text(name).font(t.title(36.0)).color(t.foreground).wrap();
     // A shared heading band keeps the content below it at the same y in every theme.
     let band = 45.0 * t.scale;
-    match t.skin {
-        Skin::Valorant => row()
-            .h(band)
-            .items_center()
-            .gap(12.0)
-            .child(el().size(4.0, 30.0).fill(t.accent))
-            .child(label),
-        Skin::Tft => row()
-            .h(band)
-            .items_center()
-            .gap(12.0)
-            .child(
-                el().size(13.0, 13.0)
-                    .border(2.0, t.accent)
-                    .rotate(std::f32::consts::FRAC_PI_4),
-            )
-            .child(label),
-        Skin::TwoXko => row()
-            .h(band)
-            .items_center()
-            .gap(12.0)
-            .child(el().size(24.0, 7.0).fill(t.accent).rotate(-0.35))
-            .child(label)
-            .child(el().grow(1.0).h(4.0).fill(t.edge)),
-        _ => col().h(band).child(label).child(
-            el().size(52.0, 2.0)
-                .fill(t.accent)
-                .absolute(0.0, 53.0 * t.scale),
-        ),
-    }
+    let marker = match t.skin {
+        Skin::Valorant => el().size(4.0, 30.0).fill(t.accent),
+        Skin::Tft => el()
+            .size(13.0, 13.0)
+            .border(2.0, t.accent)
+            .rotate(std::f32::consts::FRAC_PI_4),
+        Skin::TwoXko => el().size(24.0, 7.0).fill(t.accent).rotate(-0.35),
+        _ => {
+            return col().h(band).child(label).child(
+                el().size(52.0, 2.0)
+                    .fill(t.accent)
+                    .absolute(0.0, 53.0 * t.scale),
+            );
+        }
+    };
+    row()
+        .h(band)
+        .items_center()
+        .gap(12.0)
+        .child(marker)
+        .child(label)
+        .children((t.skin == Skin::TwoXko).then(|| el().grow(1.0).h(4.0).fill(t.edge)))
 }
 
 fn primary(key: impl Into<String>, title: &str, t: &Theme) -> El {
@@ -528,7 +520,11 @@ fn accounts(s: &Desktop, t: &Theme) -> El {
         .children(s.profiles().iter().enumerate().map(|(index, profile)| {
             let active = s.owns_active_session(profile);
             let selected = s.selected == Some(index) || s.drop_target == Some(index);
-            let pbe = profile.is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
+            let pbe = crate::store::Patchline::resolve(
+                profile,
+                s.config("UsePbe").as_bool().unwrap_or(false),
+            )
+            .is_pbe();
             let image = s
                 .ready_wallpaper(&profile.custom_background_image)
                 .or_else(|| s.assets.as_ref().map(|assets| &assets.default_background));
@@ -798,7 +794,7 @@ fn background_preview(s: &Desktop, name: &str, t: &Theme) -> El {
         (Some(image), preset_title(path, t))
     } else if let Some(upload) = &s.editor.upload {
         (Some(&upload.preview), t.tr("uploaded-image"))
-    } else if assets::Gallery::for_preset(background).is_some() {
+    } else if assets::Gallery::find_preset(background).is_some() {
         let image = s
             .editor
             .preset_preview
@@ -813,10 +809,11 @@ fn background_preview(s: &Desktop, name: &str, t: &Theme) -> El {
         (default, t.tr("default-image"))
     };
     let (width, height) = card_art_size(t);
-    let pbe = s
-        .editor
-        .profile
-        .is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
+    let pbe = crate::store::Patchline::resolve(
+        &s.editor.profile,
+        s.config("UsePbe").as_bool().unwrap_or(false),
+    )
+    .is_pbe();
     let heading = text(t.tr("card-preview"))
         .font(t.title(17.0))
         .color(t.accent);
@@ -1149,10 +1146,11 @@ fn editor(s: &Desktop, t: &Theme) -> El {
             .as_ref()
             .map_or_else(String::new, crate::store::Store::next_account_name)
     };
-    let current = s
-        .editor
-        .profile
-        .is_pbe(s.config("UsePbe").as_bool().unwrap_or(false));
+    let current = crate::store::Patchline::resolve(
+        &s.editor.profile,
+        s.config("UsePbe").as_bool().unwrap_or(false),
+    )
+    .is_pbe();
     let channels = row()
         .role("radiogroup")
         .label(t.tr("launch-channel"))
@@ -1295,33 +1293,56 @@ fn pick_client(s: &mut Desktop, tx: &mut Tx) {
     );
 }
 
-fn pick_backup(s: &mut Desktop, tx: &mut Tx, export: bool) {
+fn pick_backup(s: &mut Desktop, tx: &mut Tx, action: BackupAction) {
     if s.operation.is_some() || s.store.is_none() {
         return;
     }
     let locale = s.localizer();
     let mut options = FileDialogOptions {
         title: locale
-            .text(if export {
-                "save-riot-switcher-backup"
-            } else {
-                "open-riot-switcher-backup"
+            .text(match action {
+                BackupAction::Export => "save-riot-switcher-backup",
+                BackupAction::Restore => "open-riot-switcher-backup",
             })
             .into_owned(),
         ..Default::default()
     }
     .filter(locale.text("riot-switcher-backup"), &["zip"]);
     let answer = move |s: &mut Desktop, result: rune::FileDialogResult, _: &mut Tx| match result {
-        Ok(Some(path)) => s.prepare_backup(path, export),
+        Ok(Some(path)) => s.prepare_backup(path, action),
         Ok(None) => {}
         Err(error) => s.error(error),
     };
-    if export {
-        options.file_name = Some("RiotSwitcher_Backup.zip".into());
-        tx.save_file(options, answer);
-    } else {
-        tx.open_file(options, answer);
+    match action {
+        BackupAction::Export => {
+            options.file_name = Some("RiotSwitcher_Backup.zip".into());
+            tx.save_file(options, answer);
+        }
+        BackupAction::Restore => tx.open_file(options, answer),
     }
+}
+
+fn modal_panel(key: &str, title: &str, t: &Theme) -> El {
+    col()
+        .key(key)
+        .role("dialog")
+        .label(t.tr(title))
+        .modal(true, |s: &mut Desktop| {
+            s.dismiss();
+        })
+        .padding(22.0)
+        .fill(t.panel)
+        .border(1.0, t.accent)
+        .transition(Transition::scale(0.94).combined(Transition::opacity()))
+        .child(text(t.tr(title)).font(t.title(22.0)).color(t.foreground))
+}
+
+fn modal_overlay(key: &str, panel: El) -> El {
+    el().key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::BLACK.alpha(0.66))
+        .center()
+        .child(panel)
 }
 
 fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
@@ -1334,24 +1355,17 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
             field
         }
     };
-    let (title, body) = match prompt.action {
-        BackupAction::Export => ("export-account-backup", "backup-export-warning"),
-        BackupAction::Restore => ("restore-account-backup", "backup-restore-warning"),
+    let (title, body, confirm) = match prompt.action {
+        BackupAction::Export => ("export-account-backup", "backup-export-warning", "export"),
+        BackupAction::Restore => (
+            "restore-account-backup",
+            "backup-restore-warning",
+            "restore",
+        ),
     };
-    let mut panel = col()
-        .key("backup-dialog")
-        .role("dialog")
-        .label(t.tr(title))
-        .modal(true, |s: &mut Desktop| {
-            s.dismiss();
-        })
+    let mut panel = modal_panel("backup-dialog", title, t)
         .w(430.0 + (t.scale - 1.0) * 140.0)
-        .padding(22.0)
         .gap(12.0)
-        .fill(t.panel)
-        .border(1.0, t.accent)
-        .transition(Transition::scale(0.94).combined(Transition::opacity()))
-        .child(text(t.tr(title)).font(t.title(22.0)).color(t.foreground))
         .child(t.label(body, 16.0, t.muted).wrap())
         .child(describe_error(
             input(
@@ -1395,11 +1409,6 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
                 .role("alert"),
         );
     }
-    let confirm = if matches!(prompt.action, BackupAction::Export) {
-        "export"
-    } else {
-        "restore"
-    };
     panel = panel.child(
         row()
             .key("backup-actions")
@@ -1413,13 +1422,7 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
             )
             .child(action(confirm, t, Desktop::confirm_backup).press_on_return()),
     );
-    Some(
-        el().key("backup-scrim")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.66))
-            .center()
-            .child(panel),
-    )
+    Some(modal_overlay("backup-scrim", panel))
 }
 
 fn accounts_backdrop(s: &Desktop, t: &Theme) -> Option<El> {
@@ -1532,7 +1535,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                 .child(t.raw(title, 14.0, t.foreground))
                 .on_press_tx(|s: &mut Desktop, tx| {
                     if let Err(error) =
-                        tx.open_url("https://github.com/arthiee4/RiotSwitcher/releases/latest")
+                        tx.open_url("https://github.com/Hellfrosted/RiotSwitcher/releases/latest")
                     {
                         s.error(error);
                     }
@@ -1608,20 +1611,9 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
             "delete-account"
         };
         let Some(message) = message else { return root };
-        let dialog = col()
-            .key("delete-dialog")
-            .role("dialog")
-            .label(t.tr(title))
-            .modal(true, |s: &mut Desktop| {
-                s.dismiss();
-            })
-            .padding(22.0)
+        let dialog = modal_panel("delete-dialog", title, &t)
             .w(375.0 + (t.scale - 1.0) * 150.0)
             .gap(13.0)
-            .transition(Transition::scale(0.94).combined(Transition::opacity()))
-            .fill(t.panel)
-            .border(1.0, t.accent)
-            .child(text(t.tr(title)).font(t.title(22.0)).color(t.foreground))
             .child(t.raw(message, 16.0, t.muted).wrap())
             .child(
                 row()
@@ -1632,16 +1624,7 @@ pub fn view(s: &Desktop, _: &mut Cx<Desktop>) -> El {
                     }))
                     .child(action(title, &t, Desktop::delete_selected).border(1.0, t.danger)),
             );
-        root = root.child(
-            el().key("delete-scrim")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .fill(Color::BLACK.alpha(0.66))
-                .center()
-                .child(dialog),
-        );
+        root = root.child(modal_overlay("delete-scrim", dialog));
     }
-    if let Some(dialog) = backup_dialog(s, &t) {
-        root = root.child(dialog);
-    }
-    root
+    root.children(backup_dialog(s, &t))
 }

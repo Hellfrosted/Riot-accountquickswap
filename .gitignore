@@ -7,6 +7,13 @@
 **/data/configs.json
 **/profiles/
 **/riotswitcher.lock
+**/session.lock
+
+# Signing material must never enter the tree if signing is introduced.
+*.pfx
+*.pvk
+*.snk
+*.cer
 
 .DS_Store
 Thumbs.db

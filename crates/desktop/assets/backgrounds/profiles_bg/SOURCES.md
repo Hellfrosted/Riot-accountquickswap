@@ -88,3 +88,14 @@ The images were cropped to 16:9 and encoded as 720 × 405 WebPs for account card
 | `tft-cyber-city.webp` | [Set artwork](https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/6aa8ea51b3eeca6364ecac30d9f123907b702365-1920x1080.jpg) |
 | `2xko-*.webp` | [2XKO Wallpapers & Social Kit](https://www.riotgames.com/en/news/2xko-wallpapers-social-kit) · 16:9 character and duo wallpapers |
 | Astra, Breach, Brimstone, Clove, Fade, Hush, KAY/O, Miks, Omen, Raze, Tejo, Veto, Vyse, Waylay, Yoru | Riot's agent portraits and wordmark art from the [VALORANT agent asset index](https://valorant-api.com/v1/agents?isPlayableCharacter=true), composited on backdrops using the corresponding agent palettes |
+
+## Fonts and interface sounds
+
+Bundled under `crates/desktop/assets/fonts/` and `crates/desktop/assets/sfx/`:
+
+| File | Source |
+| --- | --- |
+| `Raleway-Regular.ttf`, `Raleway-Bold.ttf` | [Raleway](https://github.com/impallari/Raleway) by Matt McInerney / Impallari Type, SIL Open Font License 1.1 |
+| `Spiegel-Regular.otf`, `Spiegel-Bold.otf`, `BeaufortforLoL-Bold.otf` | Riot Games' League of Legends client fonts (Spiegel and Beaufort), © Riot Games, included unmodified under Riot's fan content policies |
+| `lol_*.ogg` League cues | Short UI sounds recorded from the League of Legends client, © Riot Games |
+| remaining non-`lol_` `.ogg` clips | [Kenney's CC0 UI SFX set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks), as credited in the README |

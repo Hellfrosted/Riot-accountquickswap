@@ -48,6 +48,27 @@ try {
         throw "Use Cargo's default build and target directories ($target) for the checks."
     }
 
+    # Rune monoculture guard: Cargo only warns when a [patch] stops applying,
+    # and every other gate would stay green while the forked crates silently
+    # revert to crates.io. Fail loudly instead.
+    $lock = Get-Content -Raw -LiteralPath 'Cargo.lock'
+    $revs = [regex]::Matches($lock, 'git\+https://github\.com/anomalyco/rune\?rev=([0-9a-f]+)') |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+    if ($revs.Count -ne 1) {
+        throw "Rune git pins must share exactly one revision (found: $($revs -join ', '))."
+    }
+    $fullMetadata = cargo metadata --locked --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read full Cargo metadata.' }
+    $patchedNames = @('winit', 'sctk-adwaita', 'parley_engine', 'wgpu-hal', 'naga', 'accesskit_windows', 'accesskit_macos', 'accesskit_atspi_common')
+    foreach ($name in $patchedNames) {
+        $selected = @($fullMetadata.packages | Where-Object { $_.name -eq $name })
+        foreach ($package in $selected) {
+            if ($package.source -notlike 'git+https://github.com/anomalyco/rune*') {
+                throw "Patch for $name is not applied (source: $($package.source))."
+            }
+        }
+    }
+
     Invoke-Cargo 'rustfmt --check' @('fmt', '--all', '--', '--check')
     Invoke-Cargo 'Clippy (warnings are errors)' @('clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings')
     Invoke-Cargo 'Runtime regression tests' @('test', '--locked', '--workspace')

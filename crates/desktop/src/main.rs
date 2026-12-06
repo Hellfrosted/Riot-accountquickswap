@@ -28,7 +28,11 @@ use std::{
     collections::HashMap,
     env, fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
 };
 use store::{Profile, Store};
@@ -105,13 +109,13 @@ impl Status {
     }
 }
 
-enum SessionEvent {
+enum OperationEvent {
     Progress(&'static str),
     Finished(Box<Store>, io::Result<Outcome>),
 }
 
 enum Outcome {
-    Session(Option<String>),
+    Session(Option<String>, Vec<String>),
     Message(String),
     BackupCompleted(BackupAction, usize),
 }
@@ -144,7 +148,7 @@ impl Drop for BackupPrompt {
 }
 
 struct Operation {
-    events: mpsc::Receiver<SessionEvent>,
+    events: mpsc::Receiver<OperationEvent>,
     profiles: Vec<Profile>,
     config: serde_json::Map<String, Value>,
 }
@@ -165,7 +169,8 @@ impl Editor {
             existing,
             name: TextEdit::new(name),
             description: TextEdit::new(&profile.description),
-            gallery: assets::Gallery::for_preset(&profile.custom_background_image)
+            gallery: assets::Gallery::find_preset(&profile.custom_background_image)
+                .map(|(gallery, _)| gallery)
                 .unwrap_or_default(),
             preset_preview: None,
             artwork_audition: None,
@@ -201,14 +206,20 @@ struct Desktop {
     update_check: Option<mpsc::Receiver<Option<String>>>,
     latest_version: Option<String>,
     presence: Arc<Mutex<Option<presence::Proxy>>>,
+    cancel: Arc<AtomicBool>,
     preview: bool,
     _preview_data: Option<tempfile::TempDir>,
 }
 
 impl Desktop {
     fn open() -> Self {
+        // Headless Rune flags must never render the real store, in any build.
         let preview = env::var_os("RIOT_SWITCHER_PREVIEW").is_some_and(|value| value == "1")
-            || (cfg!(debug_assertions) && env::args_os().len() > 1);
+            || env::args_os().any(|arg| {
+                ["--snap", "--tree", "--script"]
+                    .iter()
+                    .any(|flag| arg == *flag)
+            });
         Self::open_mode(preview)
     }
 
@@ -227,14 +238,16 @@ impl Desktop {
                 .and_then(Store::open)
         };
         let (store, status) = match result {
-            Ok(store) => (
-                Some(store),
-                if preview {
+            Ok(store) => {
+                let status = if preview {
                     Status::Raw("Preview mode · sample accounts".into())
-                } else {
+                } else if store.load_warnings().is_empty() {
                     Status::default()
-                },
-            ),
+                } else {
+                    Status::Raw(store.load_warnings().join(" "))
+                };
+                (Some(store), status)
+            }
             Err(error) => {
                 diagnostic("open data", Some(error.kind()));
                 (
@@ -269,6 +282,7 @@ impl Desktop {
             update_check: None,
             latest_version: None,
             presence: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
             preview,
             _preview_data: preview_data,
         }
@@ -423,6 +437,9 @@ impl Desktop {
     }
 
     fn set_config(&mut self, key: &str, value: Value) {
+        if self.operation.is_some() {
+            return;
+        }
         if let Some(store) = &mut self.store
             && let Err(error) = store.set_config(key, value)
         {
@@ -487,7 +504,7 @@ impl Desktop {
     }
 
     fn edit(&mut self, existing: Option<usize>) {
-        if self.store.is_none() {
+        if self.store.is_none() || self.operation.is_some() {
             return;
         }
         let mut profile = existing
@@ -495,7 +512,11 @@ impl Desktop {
             .unwrap_or_else(Profile::empty);
         // Resolve legacy inheritance when editing. New accounts always start on LIVE.
         profile.use_pbe = Some(
-            profile.is_pbe(existing.is_some() && self.config("UsePbe").as_bool().unwrap_or(false)),
+            store::Patchline::resolve(
+                &profile,
+                existing.is_some() && self.config("UsePbe").as_bool().unwrap_or(false),
+            )
+            .is_pbe(),
         );
         let preview = self.load_preset_preview(&profile.custom_background_image);
         self.editor = Editor::new(existing, profile);
@@ -596,12 +617,17 @@ impl Desktop {
     }
 
     fn delete_selected(&mut self) {
+        // Peek first: consuming the confirmation before discovering the store
+        // is unavailable made the dialog vanish with no effect and no message.
+        if self.operation.is_some() || self.store.is_none() {
+            return;
+        }
         let (Some(action), Some(store)) = (self.delete_confirmation.take(), &mut self.store) else {
             return;
         };
         let result = match action {
             Deletion::One(index) => store.delete_profile(index),
-            Deletion::All => store.delete_all_profiles().map(|_| ()),
+            Deletion::All => store.delete_all_profiles(),
         };
         self.selected = None;
         self.refresh_wallpapers();
@@ -640,6 +666,9 @@ impl Desktop {
     }
 
     fn reorder(&mut self, index: usize, target: usize) {
+        if self.operation.is_some() {
+            return;
+        }
         let Some(store) = &mut self.store else { return };
         match store.move_profile(index, target) {
             Ok(()) => {
@@ -702,6 +731,20 @@ impl Desktop {
         }
         if let (Some(watch), Some(store)) = (&self.watch, &mut self.store)
             && let Some(stats) = watch.latest()
+            // Stats describe whoever is signed in; never stamp them onto the
+            // watch-start profile when the account clearly changed underneath.
+            && !stats
+                .get("summoner_name")
+                .and_then(Value::as_str)
+                .is_some_and(|live| {
+                    store
+                        .profiles()
+                        .iter()
+                        .find(|profile| profile.directory_name == watch.directory_name)
+                        .and_then(|profile| profile.extra.get("summoner_name"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|known| !known.is_empty() && known != live)
+                })
         {
             match store.update_stats(&watch.directory_name, stats) {
                 Ok(update) => changed |= update,
@@ -777,6 +820,8 @@ impl Desktop {
         let trusted = self.trusted_owner.clone();
         let watch = self.watch.take();
         let presence = self.presence.clone();
+        let cancel = self.cancel.clone();
+        cancel.store(false, Ordering::Relaxed);
         self.play(Cue::Confirm);
         self.run_operation("Preparing session…", move |store, progress| {
             drop(watch);
@@ -785,25 +830,23 @@ impl Desktop {
                 (!stop).then_some(target),
                 trusted,
                 &presence,
+                &cancel,
                 progress,
             )
-            .map(Outcome::Session)
+            .map(|(owner, warnings)| Outcome::Session(owner, warnings))
         });
     }
 
-    fn prepare_backup(&mut self, path: PathBuf, export: bool) {
+    fn prepare_backup(&mut self, path: PathBuf, action: BackupAction) {
         if self.preview_blocks() || self.operation.is_some() || self.store.is_none() {
             return;
         }
-        let action = if export {
-            BackupAction::Export
-        } else {
-            if let Err(error) = backup::check_format(&path) {
-                self.error(error);
-                return;
-            }
-            BackupAction::Restore
-        };
+        if matches!(action, BackupAction::Restore)
+            && let Err(error) = backup::check_format(&path)
+        {
+            self.error(error);
+            return;
+        }
         self.backup_prompt = Some(BackupPrompt {
             action,
             path,
@@ -819,7 +862,7 @@ impl Desktop {
         };
         let validation_error = match prompt.action {
             BackupAction::Export
-                if prompt.password.text.chars().count() < 8
+                if prompt.password.text.chars().count() < 12
                     || prompt.password.text != prompt.confirmation.text =>
             {
                 Some("backup-passwords-must-match")
@@ -837,20 +880,21 @@ impl Desktop {
         let Some(mut prompt) = self.backup_prompt.take() else {
             return;
         };
-        let path = prompt.path.clone();
+        let path = std::mem::take(&mut prompt.path);
         let action = prompt.action;
         let password = Zeroizing::new(std::mem::take(&mut prompt.password.text));
-        self.run_operation("Preparing backup…", move |store, progress| match action {
-            BackupAction::Export => {
-                progress("Packing and encrypting account files…");
-                backup::export(store, &path, &password)
-                    .map(|count| Outcome::BackupCompleted(action, count))
-            }
-            BackupAction::Restore => {
-                progress("Verifying and restoring account files…");
-                backup::import(store, &path, &password)
-                    .map(|count| Outcome::BackupCompleted(action, count))
-            }
+        self.run_operation("Preparing backup…", move |store, progress| {
+            let count = match action {
+                BackupAction::Export => {
+                    progress("Packing and encrypting account files…");
+                    backup::export(store, &path, &password)?
+                }
+                BackupAction::Restore => {
+                    progress("Verifying and restoring account files…");
+                    backup::import(store, &path, &password)?
+                }
+            };
+            Ok(Outcome::BackupCompleted(action, count))
         });
     }
 
@@ -875,13 +919,13 @@ impl Desktop {
             let stage = std::cell::Cell::new(status);
             let result = run(&mut store, &|message| {
                 stage.set(message);
-                let _ = sender.send(SessionEvent::Progress(message));
+                let _ = sender.send(OperationEvent::Progress(message));
                 waker();
             });
             if let Err(error) = &result {
                 diagnostic(stage.get(), Some(error.kind()));
             }
-            let _ = sender.send(SessionEvent::Finished(Box::new(store), result));
+            let _ = sender.send(OperationEvent::Finished(Box::new(store), result));
             waker();
         });
         self.status = Status::Raw(status.into());
@@ -897,43 +941,40 @@ impl Desktop {
         let mut changed = false;
         while let Some(operation) = &self.operation {
             match operation.events.try_recv() {
-                Ok(SessionEvent::Progress(message)) => {
+                Ok(OperationEvent::Progress(message)) => {
                     self.status = Status::Raw(message.into());
                     changed = true;
                 }
-                Ok(SessionEvent::Finished(mut store, result)) => {
+                Ok(OperationEvent::Finished(store, result)) => {
                     self.operation = None;
+                    let store = self.store.insert(*store);
                     match result {
-                        Ok(Outcome::Session(owner)) => {
+                        Ok(Outcome::Session(owner, warnings)) => {
                             self.trusted_owner = owner;
-                            self.status = match &self.trusted_owner {
-                                Some(owner) => Status::Localized(
-                                    "session-started",
-                                    fluent_bundle::FluentArgs::from_iter([("name", owner.clone())]),
-                                ),
-                                None => Status::Localized(
-                                    "session-stopped",
-                                    fluent_bundle::FluentArgs::new(),
-                                ),
+                            self.status = if warnings.is_empty() {
+                                match &self.trusted_owner {
+                                    Some(owner) => Status::Localized(
+                                        "session-started",
+                                        fluent_bundle::FluentArgs::from_iter([(
+                                            "name",
+                                            owner.clone(),
+                                        )]),
+                                    ),
+                                    None => Status::Localized(
+                                        "session-stopped",
+                                        fluent_bundle::FluentArgs::new(),
+                                    ),
+                                }
+                            } else {
+                                Status::Raw(warnings.join(" "))
                             };
-                            if let Some(owner) = &self.trusted_owner
-                                && let Err(error) = store.mark_opened(owner)
-                            {
-                                self.status = Status::Raw(format!(
-                                    "{} · Could not save profile metadata. {error}",
-                                    self.status.text(self.localizer())
-                                ));
-                            }
-                            self.store = Some(*store);
                             self.start_watch();
                         }
                         Ok(Outcome::Message(message)) => {
-                            self.store = Some(*store);
                             self.status = Status::Raw(message);
                             self.play(Cue::Confirm);
                         }
                         Ok(Outcome::BackupCompleted(action, count)) => {
-                            self.store = Some(*store);
                             let id = match action {
                                 BackupAction::Restore => {
                                     self.wallpapers.clear();
@@ -954,7 +995,6 @@ impl Desktop {
                             {
                                 self.trusted_owner = None;
                             }
-                            self.store = Some(*store);
                             self.error(error);
                             if self.watch.is_none() {
                                 self.start_watch();
@@ -976,6 +1016,10 @@ impl Desktop {
 
     fn save_before_exit(&mut self) -> bool {
         if self.operation.is_some() {
+            // Ask the worker to stop at the next stage boundary instead of
+            // trapping the user into killing the process mid-publication.
+            self.cancel.store(true, Ordering::Relaxed);
+            self.status = Status::Raw("Cancelling the current operation…".into());
             return false;
         }
         self.save_geometry();
@@ -995,6 +1039,7 @@ impl Desktop {
             return CloseResponse::Defer;
         }
         if self.tray_available && self.config("CloseToTray").as_bool().unwrap_or(false) {
+            self.backup_prompt = None;
             self.wallpaper_results = None;
             self.wallpapers.clear();
             self.thumbnails.clear();
@@ -1033,6 +1078,30 @@ impl Desktop {
 }
 
 #[cfg(test)]
+fn quiet_preview() -> Desktop {
+    let mut desktop = Desktop::open_mode(true);
+    desktop.set_config("AppAudioEnabled", json!(false));
+    desktop
+}
+
+#[cfg(test)]
+fn preview_runtime(desktop: Desktop) -> rune::Runtime<Desktop> {
+    rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default())
+}
+
+#[cfg(test)]
+fn keyboard_preview(desktop: Desktop, focus: Option<&str>) -> rune::Runtime<Desktop> {
+    let mut runtime = preview_runtime(desktop);
+    runtime.frame(0.0);
+    runtime.window_focus(true);
+    if let Some(key) = focus {
+        runtime.update(|_, tx| tx.focus(key, true));
+        runtime.frame(0.01);
+    }
+    runtime
+}
+
+#[cfg(test)]
 #[test]
 fn reopening_preview_discards_account_edits() {
     let mut desktop = Desktop::open_mode(true);
@@ -1062,8 +1131,7 @@ fn new_accounts_start_live_even_with_legacy_pbe_enabled() {
 #[cfg(test)]
 #[test]
 fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
     desktop.wallpapers.clear();
     desktop.edit(None);
@@ -1074,7 +1142,7 @@ fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
         cache.load(assets::asset!("backgrounds/profiles_bg/valorant-astra.webp").as_slice());
     assert!(valid.wait().is_ok());
 
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     runtime.update(|desktop, tx| {
         let (send, receive) = mpsc::channel();
         desktop.wallpaper_results = Some(receive);
@@ -1149,12 +1217,9 @@ fn gallery_requests_visible_and_keyboard_focused_thumbnails() {
     use assets::Gallery;
     use rune::accesskit::Action;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     runtime.update(|desktop, tx| {
         assert!(desktop.thumbnails.is_empty());
         desktop.edit(None);
@@ -1193,8 +1258,7 @@ fn gallery_requests_visible_and_keyboard_focused_thumbnails() {
 #[cfg(test)]
 #[test]
 fn hiding_the_editor_releases_preset_artwork_until_reopened() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("CloseToTray", json!(true));
     desktop.tray_available = true;
     desktop.setup(Arc::new(|| {}));
@@ -1203,7 +1267,7 @@ fn hiding_the_editor_releases_preset_artwork_until_reopened() {
     assert!(desktop.select_background(path));
     assert!(desktop.editor.preset_preview.is_some());
     desktop.editor.artwork_audition = Some("preset/valorant-breach.webp");
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     runtime.update(|desktop, tx| {
         assert!(matches!(desktop.close(tx), CloseResponse::Close));
         assert!(desktop.assets.is_none());
@@ -1221,8 +1285,7 @@ fn hiding_the_editor_releases_preset_artwork_until_reopened() {
 #[cfg(test)]
 #[test]
 fn pending_upload_survives_the_tray_and_saves_original_bytes() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("CloseToTray", json!(true));
     desktop.tray_available = true;
     desktop.setup(Arc::new(|| {}));
@@ -1234,7 +1297,7 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
     desktop.upload_background(&source).unwrap();
     let original_bytes = fs::read(source).unwrap();
 
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     runtime.update(|desktop, tx| {
         assert!(matches!(desktop.close(tx), CloseResponse::Close));
         desktop.restore_view_assets();
@@ -1255,8 +1318,7 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
 fn built_in_artwork_survives_tab_changes_and_reopens_in_its_gallery() {
     use assets::Gallery;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
     desktop.edit(None);
     assert!(desktop.show_gallery(Gallery::TwoXko));
@@ -1304,13 +1366,9 @@ fn built_in_artwork_survives_tab_changes_and_reopens_in_its_gallery() {
 #[test]
 fn shell_navigation_responds_to_enter_in_the_rail() {
     for style in ["league_client", "valorant", "tft", "2xko", "clean", "fancy"] {
-        let mut desktop = Desktop::open_mode(true);
-        desktop.set_config("AppAudioEnabled", json!(false));
+        let mut desktop = quiet_preview();
         desktop.set_config("UIStyle", json!(style));
-        let mut runtime =
-            rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-        runtime.frame(0.0);
-        runtime.window_focus(true);
+        let mut runtime = keyboard_preview(desktop, None);
         for (key, page, time) in [
             ("settings", Page::Settings, 0.01),
             ("add-account", Page::Editor, 0.03),
@@ -1332,15 +1390,12 @@ fn shell_navigation_responds_to_enter_in_the_rail() {
 #[cfg(test)]
 #[test]
 fn keyboard_navigation_saves_artwork_on_the_existing_account() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let desktop = quiet_preview();
     let directory = desktop.profiles()[0].directory_name.clone();
     let profile_count = desktop.profiles().len();
     let manage = format!("manage-{directory}");
     let artwork = assets::Gallery::Valorant.presets().next().unwrap();
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     let mut time = 0.0;
     for target in [
         manage.as_str(),
@@ -1392,8 +1447,7 @@ fn keyboard_navigation_saves_artwork_on_the_existing_account() {
 #[cfg(test)]
 #[test]
 fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("TextScale", json!(1.25));
     let path = desktop
         .store
@@ -1411,11 +1465,7 @@ fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
     let before = modified();
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Appearance;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("TextScale", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("TextScale"));
     for (id, scale, time) in [("125", 1.25, 0.02), ("150", 1.5, 0.04)] {
         assert_eq!(runtime.presented_focus_key(), Some("TextScale"));
         runtime.key(KeyEvent::from(Key::Enter));
@@ -1430,8 +1480,7 @@ fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
 #[cfg(test)]
 #[test]
 fn settings_color_mode_menu_opens_with_enter_without_changing_selection() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("UIStyle", json!("tft"));
     desktop.set_config("ThemeMode", json!("dark"));
     let config_path = desktop
@@ -1450,11 +1499,7 @@ fn settings_color_mode_menu_opens_with_enter_without_changing_selection() {
     let original = last_write();
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Appearance;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("ThemeMode", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("ThemeMode"));
     assert_eq!(runtime.presented_focus_key(), Some("ThemeMode"));
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.02);
@@ -1489,13 +1534,11 @@ fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
     use rune::accesskit::{Role, Toggled};
 
     for default_pbe in [false, true] {
-        let mut desktop = Desktop::open_mode(true);
-        desktop.set_config("AppAudioEnabled", json!(false));
+        let mut desktop = quiet_preview();
         desktop.set_config("UsePbe", json!(default_pbe));
         desktop.edit(Some(0));
         desktop.editor.profile.use_pbe = None;
-        let mut runtime =
-            rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+        let mut runtime = preview_runtime(desktop);
         runtime.frame(0.0);
         let tree = runtime.accessibility_tree();
         let selected: Vec<_> = tree
@@ -1531,8 +1574,7 @@ fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
 fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
     use crate::preferences::RIOT_SOURCE;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     let source = desktop.profiles()[0].directory_name.clone();
     desktop.set_config(RIOT_SOURCE, json!(source));
     let path = desktop
@@ -1551,11 +1593,7 @@ fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
     let before = modified();
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Sync;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus(RIOT_SOURCE, true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some(RIOT_SOURCE));
     let selected = format!("profile:{source}");
     for (id, expected, time) in [
         (selected.as_str(), source.as_str(), 0.02),
@@ -1577,8 +1615,7 @@ fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
 fn league_source_picker_can_replace_and_clear_a_legacy_name() {
     use crate::preferences::{LEAGUE_SOURCE, source_profile};
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     let profile = &desktop.profiles()[0];
     let directory = profile.directory_name.clone();
     let legacy_name = profile.profile_name.clone();
@@ -1593,11 +1630,7 @@ fn league_source_picker_can_replace_and_clear_a_legacy_name() {
 
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Sync;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus(LEAGUE_SOURCE, true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some(LEAGUE_SOURCE));
     let selected = format!("profile:{directory}");
     for (id, expected, time) in [
         (selected.as_str(), directory.as_str(), 0.02),
@@ -1626,15 +1659,10 @@ fn league_source_picker_can_replace_and_clear_a_legacy_name() {
 #[cfg(test)]
 #[test]
 fn keyboard_dismisses_the_backup_password_prompt_without_starting_a_backup() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Data;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("export-backup", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("export-backup"));
     for (target, key, time) in [
         ("password", Key::Escape, 0.02),
         ("cancel", Key::Enter, 0.05),
@@ -1672,8 +1700,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
         (BackupAction::Export, "export"),
         (BackupAction::Restore, "restore"),
     ] {
-        let mut desktop = Desktop::open_mode(true);
-        desktop.set_config("AppAudioEnabled", json!(false));
+        let mut desktop = quiet_preview();
         desktop.page = Page::Settings;
         desktop.settings_tab = ui::SettingsTab::Data;
         desktop.set_config("SelectedLanguage", json!("es_ES"));
@@ -1685,12 +1712,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
             confirmation: TextEdit::new("").secure(),
             validation_error: None,
         });
-        let mut runtime =
-            rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-        runtime.frame(0.0);
-        runtime.window_focus(true);
-        runtime.update(|_, tx| tx.focus(button, true));
-        runtime.frame(0.01);
+        let mut runtime = keyboard_preview(desktop, Some(button));
         assert_eq!(runtime.presented_focus_key(), Some(button));
         runtime.key(KeyEvent::from(Key::Enter));
         runtime.frame(0.02);
@@ -1709,7 +1731,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
             assert!(desktop.operation.is_none());
         });
         let expected = if button == "export" {
-            "Escribe la misma contraseña en ambos campos. Usa al menos ocho caracteres."
+            "Escribe la misma contraseña en ambos campos. Usa al menos doce caracteres."
         } else {
             "Escribe la contraseña de la copia de seguridad."
         };
@@ -1751,13 +1773,10 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
 fn keyboard_can_open_and_cancel_both_backup_pickers() {
     use rune::FileDialogKind;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Data;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     for (key, expected, time) in [
         ("export-backup", FileDialogKind::Save, 0.01),
         ("import-backup", FileDialogKind::Open, 0.04),
@@ -1782,15 +1801,10 @@ fn keyboard_can_open_and_cancel_both_backup_pickers() {
 #[cfg(test)]
 #[test]
 fn keyboard_can_open_and_cancel_the_riot_client_folder_picker() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.page = Page::Settings;
     let original = desktop.config("RiotClientLocation").clone();
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("select-riot-client", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("select-riot-client"));
     assert_eq!(runtime.presented_focus_key(), Some("select-riot-client"));
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.02);
@@ -1805,8 +1819,7 @@ fn keyboard_can_open_and_cancel_the_riot_client_folder_picker() {
 #[cfg(test)]
 #[test]
 fn keyboard_channel_choices_keep_profile_and_settings_independent() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("UsePbe", json!(false));
     let config_path = desktop
         .store
@@ -1823,11 +1836,7 @@ fn keyboard_channel_choices_keep_profile_and_settings_independent() {
     let modified = || fs::metadata(&config_path).unwrap().modified().unwrap();
     let before = modified();
     desktop.page = Page::Settings;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("live", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("live"));
     assert_eq!(runtime.presented_focus_key(), Some("live"));
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.015);
@@ -1914,15 +1923,10 @@ fn keyboard_channel_choices_keep_profile_and_settings_independent() {
 #[cfg(test)]
 #[test]
 fn settings_switch_toggles_with_enter_and_keeps_focus() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("CloseToTray", json!(false));
     desktop.page = Page::Settings;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("CloseToTray", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("CloseToTray"));
     for (enabled, time) in [(true, 0.02), (false, 0.03)] {
         assert_eq!(runtime.presented_focus_key(), Some("CloseToTray"));
         runtime.key(KeyEvent::from(Key::Enter));
@@ -1937,15 +1941,12 @@ fn settings_switch_toggles_with_enter_and_keeps_focus() {
 fn settings_keyboard_can_select_an_accent_color() {
     use rune::accesskit::{Role, Toggled};
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("UIStyle", json!("clean"));
     desktop.set_config("AccentColor", json!("unknown-accent"));
     desktop.show(Page::Settings);
     desktop.settings_tab = ui::SettingsTab::Appearance;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     let tree = runtime.accessibility_tree();
     let (_, white) = tree
         .nodes
@@ -1998,13 +1999,10 @@ fn settings_keyboard_can_select_an_accent_color() {
 #[cfg(test)]
 #[test]
 fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("UIStyle", json!("league_client"));
     desktop.page = Page::Settings;
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     for (key, time) in [("settings-appearance", 0.01), ("tft", 0.03)] {
         runtime.update(|_, tx| tx.focus(key, true));
         runtime.frame(time);
@@ -2031,8 +2029,7 @@ fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
 #[cfg(test)]
 #[test]
 fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
     desktop.edit(None);
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2045,11 +2042,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
     let corrupt = fixture.path().join("broken.webp");
     fs::write(&corrupt, b"not a WebP").unwrap();
 
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("upload-background", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.02);
     assert!(runtime.file_dialog().is_some());
@@ -2085,19 +2078,14 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
 fn reselecting_the_original_preset_replaces_a_pending_upload() {
     use assets::Gallery;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
     desktop.edit(None);
     let preset = Gallery::League.presets().next().unwrap();
     desktop.select_background(preset);
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("upload-background", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     for (time, choice) in [(0.02, None), (0.04, Some(fixture))] {
         assert_eq!(runtime.presented_focus_key(), Some("upload-background"));
         runtime.key(KeyEvent::from(Key::Enter));
@@ -2147,20 +2135,14 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
 #[test]
 fn artwork_arrows_follow_rows_including_a_partial_last_row() {
     for (scale, columns) in [(1.0, 4), (2.0, 2)] {
-        let mut desktop = Desktop::open_mode(true);
-        desktop.set_config("AppAudioEnabled", json!(false));
+        let mut desktop = quiet_preview();
         desktop.set_config("TextScale", json!(scale));
         desktop.edit(None);
         let tiles: Vec<_> = desktop.editor.gallery.presets().collect();
         let last = tiles.len() - 1;
         let last_row = last - last % columns;
         assert!(last % columns < columns - 1);
-        let mut runtime =
-            rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-        runtime.frame(0.0);
-        runtime.window_focus(true);
-        runtime.update(|_, tx| tx.focus(tiles[columns - 1], true));
-        runtime.frame(0.01);
+        let mut runtime = keyboard_preview(desktop, Some(tiles[columns - 1]));
         assert_eq!(runtime.presented_focus_key(), Some(tiles[columns - 1]));
         for (key, expected, time) in [
             (Key::Right, columns - 1, 0.02),
@@ -2185,8 +2167,7 @@ fn artwork_arrows_follow_rows_including_a_partial_last_row() {
 #[cfg(test)]
 #[test]
 fn card_artwork_preview_falls_back_when_a_saved_upload_cannot_decode() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.setup(Arc::new(|| {}));
     desktop.edit(None);
     let stored = "backgrounds/damaged.webp";
@@ -2197,7 +2178,7 @@ fn card_artwork_preview_falls_back_when_a_saved_upload_cannot_decode() {
     let valid =
         cache.load(assets::asset!("backgrounds/profiles_bg/valorant-astra.webp").as_slice());
     assert!(valid.wait().is_ok());
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     for (time, image, caption) in [
         (0.0, damaged, "Default image"),
         (0.01, valid, "Uploaded image"),
@@ -2226,10 +2207,9 @@ fn card_artwork_preview_falls_back_when_a_saved_upload_cannot_decode() {
 fn card_artwork_preview_exposes_the_displayed_caption() {
     use rune::accesskit::Role;
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.edit(None);
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     let chosen = "preset/valorant-astra.webp";
     let audition = "preset/valorant-breach.webp";
     for (time, selection, focused, ready, caption) in [
@@ -2277,16 +2257,10 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
     use rune::accesskit::{Action, Orientation, Role};
 
     for style in ["league_client", "valorant", "tft", "2xko"] {
-        let mut desktop = Desktop::open_mode(true);
-        desktop.set_config("AppAudioEnabled", json!(false));
+        let mut desktop = quiet_preview();
         desktop.set_config("UIStyle", json!(style));
         desktop.show(Page::Settings);
-        let mut runtime =
-            rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-        runtime.frame(0.0);
-        runtime.window_focus(true);
-        runtime.update(|_, tx| tx.focus("settings-general", true));
-        runtime.frame(0.01);
+        let mut runtime = keyboard_preview(desktop, Some("settings-general"));
         runtime.key(KeyEvent::from(Key::Down));
         runtime.frame(0.02);
         assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
@@ -2335,10 +2309,9 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
 fn artwork_gallery_announces_active_tab_and_panel() {
     use rune::accesskit::{Action, Role};
 
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.edit(None);
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
+    let mut runtime = preview_runtime(desktop);
     runtime.frame(0.0);
     for active in ["league-of-legends", "valorant"] {
         let tree = runtime.accessibility_tree();
@@ -2377,8 +2350,7 @@ fn artwork_gallery_announces_active_tab_and_panel() {
 #[cfg(test)]
 #[test]
 fn artwork_keyboard_navigation_works_before_thumbnails_are_ready() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.set_config("UIStyle", json!("tft"));
     desktop.set_config("TextScale", json!(2.0));
     desktop.edit(None);
@@ -2386,11 +2358,7 @@ fn artwork_keyboard_navigation_works_before_thumbnails_are_ready() {
     let first = presets.next();
     let last = presets.last();
     // No Assets setup: keyboard selection must not depend on a finished image decode.
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
-    runtime.update(|_, tx| tx.focus("teamfight-tactics", true));
-    runtime.frame(0.01);
+    let mut runtime = keyboard_preview(desktop, Some("teamfight-tactics"));
     assert_eq!(runtime.presented_focus_key(), Some("teamfight-tactics"));
     runtime.key(KeyEvent::from(Key::Enter));
     runtime.frame(0.02);
@@ -2449,13 +2417,10 @@ fn artwork_keyboard_navigation_works_before_thumbnails_are_ready() {
 #[cfg(test)]
 #[test]
 fn editor_keyboard_cancel_discards_artwork_and_save_persists_it() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let desktop = quiet_preview();
     let original_count = desktop.profiles().len();
     let artwork = "preset/valorant-astra.webp";
-    let mut runtime = rune::Runtime::new(desktop, ui::view, (960.0, 540.0), rune::Env::default());
-    runtime.frame(0.0);
-    runtime.window_focus(true);
+    let mut runtime = keyboard_preview(desktop, None);
     for (target, key, save, time) in [
         ("account-name", Key::Escape, false, 0.01),
         ("cancel", Key::Enter, false, 0.03),
@@ -2493,8 +2458,7 @@ fn editor_keyboard_cancel_discards_artwork_and_save_persists_it() {
 #[cfg(test)]
 #[test]
 fn window_deactivation_clears_artwork_audition_without_changing_selection() {
-    let mut desktop = Desktop::open_mode(true);
-    desktop.set_config("AppAudioEnabled", json!(false));
+    let mut desktop = quiet_preview();
     desktop.edit(None);
     desktop.select_background("preset/league-elementalist-lux.webp");
     let mut runtime = rune::Runtime::new(desktop, ui::view, (1280.0, 720.0), rune::Env::default());
@@ -2543,8 +2507,12 @@ fn preview_blocks_external_actions() {
         ("Riot log cleanup", Desktop::clean_logs),
         ("Vanguard change", |d| d.change_vanguard(true)),
         ("session switching", |d| d.start_or_stop(0)),
-        ("backup export", |d| d.prepare_backup(PathBuf::new(), true)),
-        ("backup import", |d| d.prepare_backup(PathBuf::new(), false)),
+        ("backup export", |d| {
+            d.prepare_backup(PathBuf::new(), BackupAction::Export)
+        }),
+        ("backup import", |d| {
+            d.prepare_backup(PathBuf::new(), BackupAction::Restore)
+        }),
     ];
     // Leave the waker unset so a broken preview guard cannot kick off real work.
     for (name, action) in actions {
@@ -2581,6 +2549,7 @@ fn main() -> io::Result<()> {
     rune::set_app_icon(assets::asset!("icon.ico").to_vec()).map_err(io::Error::other)?;
     let desktop = Desktop::open();
     let preview = desktop.preview;
+    let tray_ok = desktop.store.is_some();
     let color_scheme = ui::color_scheme(&desktop);
     let mut spec = AppSpec::new(
         "Riot Switcher",
@@ -2608,7 +2577,7 @@ fn main() -> io::Result<()> {
     let handle = app.handle();
     let mut tray = None;
     app.on_ready(move |_| {
-        if preview {
+        if preview || !tray_ok {
             return;
         }
         if tray.is_some() {

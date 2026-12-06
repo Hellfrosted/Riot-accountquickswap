@@ -8,7 +8,11 @@ use serde_json::{Value, json};
 use std::{
     io::{self, ErrorKind},
     net::{Ipv4Addr, TcpListener},
-    sync::{Arc, RwLock, mpsc},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -36,6 +40,7 @@ type Upstream = Arc<RwLock<(String, u16)>>;
 
 pub struct Proxy {
     port: u16,
+    token: String,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -45,6 +50,19 @@ impl Proxy {
         let config = listener()?;
         let chat = listener()?;
         let port = config.local_addr()?.port();
+        // Per-launch bearer secret embedded in the config URL handed to the
+        // Riot client. Without it, any local process could use this loopback
+        // listener as an unauthenticated relay with the user's IP and headers.
+        let mut token_bytes = [0u8; 16];
+        getrandom::fill(&mut token_bytes).map_err(io::Error::other)?;
+        let token = token_bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+
+        let worker_token = token.clone();
+        let authorized = Arc::new(AtomicBool::new(false));
+        let worker_authorized = authorized.clone();
         let (stop, stopped) = oneshot::channel();
         let (ready, result) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -85,20 +103,40 @@ impl Proxy {
                         }
                     };
                     if ready.send(Ok(())).is_ok() {
-                        serve(config, chat, acceptor, connector, http, stopped).await;
+                        serve(
+                            config,
+                            chat,
+                            acceptor,
+                            connector,
+                            http,
+                            worker_token,
+                            worker_authorized,
+                            stopped,
+                        )
+                        .await;
                     }
                 });
             })?;
-        result.recv().map_err(io::Error::other)??;
+        match result.recv_timeout(DEADLINE) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {
+                return Err(invalid("The presence worker did not start in time."));
+            }
+        }
         Ok(Self {
             port,
+            token,
             stop: Some(stop),
             worker: Some(worker),
         })
     }
 
     pub fn launch_arg(&self) -> String {
-        format!("--client-config-url=http://{ADDRESS}:{}", self.port)
+        format!(
+            "--client-config-url=http://{ADDRESS}:{}/{}",
+            self.port, self.token
+        )
     }
 }
 
@@ -131,12 +169,15 @@ fn local_tls() -> io::Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve(
     config: AsyncListener,
     chat: AsyncListener,
     acceptor: TlsAcceptor,
     connector: tokio_native_tls::TlsConnector,
     http: Client,
+    token: String,
+    authorized: Arc<AtomicBool>,
     mut stopped: oneshot::Receiver<()>,
 ) {
     let Ok(port) = chat.local_addr().map(|address| address.port()) else {
@@ -149,13 +190,17 @@ async fn serve(
         tokio::select! {
             _ = &mut stopped => return,
             connection = config.accept() => {
-                let Ok((mut stream, _)) = connection else { return };
+                // One failed accept (e.g. EMFILE) must not kill the proxy the
+                // just-launched client is pointing at.
+                let Ok((mut stream, _)) = connection else { continue };
                 let Ok(slot) = config_slots.clone().try_acquire_owned() else { continue };
                 let upstream = upstream.clone();
                 let client = http.clone();
+                let token = token.clone();
+                let authorized = authorized.clone();
                 tokio::spawn(async move {
                     let _slot = slot;
-                    let request = config_request(&mut stream, &client, upstream, port);
+                    let request = config_request(&mut stream, &client, upstream, port, &token, &authorized);
                     match timeout(DEADLINE, request).await {
                         Ok(Ok(())) => {}
                         _ => { let _ = timeout(Duration::from_secs(1), respond(&mut stream, 502, b"Unavailable")).await; }
@@ -163,7 +208,12 @@ async fn serve(
                 });
             }
             connection = chat.accept() => {
-                let Ok((stream, _)) = connection else { return };
+                let Ok((stream, _)) = connection else { continue };
+                // XMPP has no URL to carry the launch token, so the chat relay
+                // only opens after a token-authorized config fetch in this run.
+                if !authorized.load(Ordering::Relaxed) {
+                    continue;
+                }
                 let Ok(slot) = chat_slots.clone().try_acquire_owned() else { continue };
                 let Ok(target) = upstream.read().map(|value| value.clone()) else { continue };
                 let acceptor = acceptor.clone();
@@ -182,6 +232,8 @@ async fn config_request(
     client: &Client,
     upstream: Upstream,
     port: u16,
+    token: &str,
+    authorized: &AtomicBool,
 ) -> io::Result<()> {
     let mut request_bytes = Vec::new();
     let mut buffer = [0; 2048];
@@ -201,14 +253,19 @@ async fn config_request(
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut headers);
     let status = request.parse(&request_bytes).map_err(io::Error::other)?;
+    // The launch token is the first path segment the client was configured
+    // with; strip it before resolving the real Riot configuration path.
+    let prefix = format!("/{token}/");
     let Some(path) = request.path.filter(|path| {
         status.is_complete()
             && request.method == Some("GET")
-            && path.starts_with('/')
-            && !path.starts_with("//")
+            && path.starts_with(&prefix)
+            && !path[prefix.len()..].starts_with('/')
     }) else {
-        return respond(stream, 400, b"Bad request").await;
+        return respond(stream, 404, b"Not found").await;
     };
+    let path = &path[prefix.len() - 1..];
+    authorized.store(true, Ordering::Relaxed);
     let url = Url::parse(&format!("{ORIGIN}{path}")).map_err(io::Error::other)?;
     if url.host_str() != Some("clientconfig.rpg.riotgames.com") || url.scheme() != "https" {
         return respond(stream, 400, b"Bad request").await;
@@ -268,6 +325,9 @@ async fn config_request(
             (host.into(), upstream_port);
         config.insert("chat.host".into(), json!(CHAT_HOST));
         config.insert("chat.port".into(), json!(port));
+        // The client must accept this proxy's locally minted certificate or
+        // the chat relay cannot function; exposure is bounded because the
+        // relay only opens after a token-authorized config fetch (serve()).
         config.insert("chat.allow_bad_cert.enabled".into(), json!(true));
         config.insert("chat.use_tls.enabled".into(), json!(true));
         if let Some(affinities) = config

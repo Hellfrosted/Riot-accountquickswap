@@ -125,9 +125,14 @@ PowerShell 7 prompt at the repository root:
 
 ```powershell
 ./scripts/setup.ps1
-cargo build --locked             # target/debug/riot-switcher.exe
-cargo build --locked --release   # target/release/riot-switcher.exe
+cargo build --locked                         # target/debug/riot-switcher.exe
+cargo build --locked --profile fast-release  # target/fast-release/riot-switcher.exe
+cargo build --locked --release               # target/release/riot-switcher.exe
 ```
+
+Use `fast-release` for local testing with an optimized binary. It uses
+incremental compilation and skips link-time optimization. Run it from the same
+checkout to reuse build artifacts. Keep using `--release` for shipping builds.
 
 Cargo builds from the repository root. The desktop app, Windows storage adapter
 and verified policies live in `crates/`; source assets live beside the desktop
@@ -145,7 +150,8 @@ and its upstream patches to a single Git revision.
 ## App data and backups
 
 Riot Switcher stores profiles, saved Riot sessions, preferences and uploaded
-backgrounds in `%APPDATA%\Riot Switcher`. When upgrading from an older build,
+backgrounds in `%LOCALAPPDATA%\Riot Switcher` (an existing `%APPDATA%` install
+keeps being used in place). When upgrading from an older build,
 expect a fresh account list. This version does not migrate old data or import
 old backups. Existing data is left in place. Fully exit the old launcher
 before starting this one: both versions manage the same live Riot session.
@@ -154,9 +160,9 @@ Use `RIOT_SWITCHER_DATA_DIR` with an absolute path to open a separate data
 folder. This does **not** isolate Riot Client or Vanguard. Use preview mode
 for UI work.
 
-Account backups are encrypted with a password. Restoring a backup replaces the
-account list, saved profiles and uploaded backgrounds. Current app settings
-stay in place.
+Account backups are encrypted with a password of at least 12 characters.
+Restoring a backup replaces the account list, saved profiles and uploaded
+backgrounds. Current app settings stay in place.
 
 ## Development checks
 
@@ -241,9 +247,9 @@ check `target/release/riot-switcher.exe` with `RIOT_SWITCHER_PREVIEW=1`.
 The real Riot login and session round trip still needs a separate manual check
 with a test account when changing that integration.
 
-No CI runs automatically on pushes or pull requests. **Optional Windows check**
-is a manual GitHub Actions job for a clean runner; it runs the same local gate,
-with no separate release build or publishing step.
+CI runs the same gate on pushes and pull requests, plus a weekly full run
+(`check.ps1 -Full`, including release builds) on a clean runner. There is no
+automated publishing step; release artifacts are still produced manually.
 
 ## AI Usage
 

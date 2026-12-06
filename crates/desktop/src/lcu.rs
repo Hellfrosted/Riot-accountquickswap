@@ -1,4 +1,7 @@
-use crate::{preferences, session, store::Store};
+use crate::{
+    preferences, session,
+    store::{Patchline, Profile, Store},
+};
 use reqwest::{Method, blocking::Client, redirect::Policy};
 use riot_storage::contained_path;
 use rune::Waker;
@@ -35,7 +38,8 @@ impl Watch {
     pub fn start(store: &Store, owner: &str, waker: Waker) -> Option<Self> {
         let profile = store.profiles().iter().find(|p| p.profile_name == owner)?;
         let riot = session::installation(store)?;
-        let pbe = profile.is_pbe(store.config("UsePbe").as_bool().unwrap_or(false));
+        let pbe =
+            Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
         let directory_name = profile.directory_name.clone();
         let follower = preferences::sync_enabled(store, "SyncGameSettings")
             && preferences::source_profile(store, preferences::LEAGUE_SOURCE)
@@ -66,13 +70,52 @@ impl Watch {
     }
 }
 
+/// The summoner actually signed in to League right now, when it can be known.
+/// Used to refuse capturing a manually-swapped account into the wrong profile;
+/// `None` means "unknown", never "mismatch".
+pub fn current_summoner_name(store: &Store, profile: &Profile) -> Option<String> {
+    let riot = session::installation(store)?;
+    let pbe =
+        Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe();
+    let league = preferences::league_directory(&riot, pbe)?;
+    let lock = Lockfile::read(&league)?;
+    let processes = session::process_snapshot().ok()?;
+    if !processes
+        .iter()
+        .any(|(image, pid)| *pid == lock.pid && image.eq_ignore_ascii_case("LeagueClient.exe"))
+    {
+        return None;
+    }
+    let stopped = AtomicBool::new(false);
+    fetch(&http_client()?, &lock, &stopped)?
+        .get("summoner_name")?
+        .as_str()
+        .map(ToOwned::to_owned)
+}
+
+/// LCU serves a self-signed certificate. This dedicated client has no proxy,
+/// no redirects, and its only URL is numeric IPv4 loopback.
+fn http_client() -> Option<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(3))
+        .tls_danger_accept_invalid_certs(true)
+        .build()
+        .ok()
+}
+
 impl Drop for Watch {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Relaxed);
         let _ = self.done.send(());
         // Reads may finish on the old worker. Wait only for an in-flight settings
         // write, and prevent further writes before the switch captures session files.
-        drop(self.settings_write.lock());
+        // A poisoned lock means the writer already died; waiting is pointless.
+        match self.settings_write.lock() {
+            Ok(guard) => drop(guard),
+            Err(poisoned) => drop(poisoned.into_inner()),
+        }
     }
 }
 
@@ -158,15 +201,7 @@ fn run(
     results: &Sender<Map<String, Value>>,
     waker: Waker,
 ) {
-    // LCU serves a self-signed certificate. This dedicated client has no proxy,
-    // no redirects, and its only URL is numeric IPv4 loopback.
-    let Ok(client) = Client::builder()
-        .no_proxy()
-        .redirect(Policy::none())
-        .timeout(Duration::from_secs(3))
-        .tls_danger_accept_invalid_certs(true)
-        .build()
-    else {
+    let Some(client) = http_client() else {
         return;
     };
     let started = Instant::now();
@@ -274,13 +309,8 @@ fn fetch(client: &Client, lock: &Lockfile, stopped: &AtomicBool) -> Option<Map<S
         return None;
     }
     stats.insert("summoner_name".into(), json!(name));
-    for (source, destination) in [
-        ("summonerLevel", "summoner_level"),
-        ("profileIconId", "profile_icon_id"),
-    ] {
-        if let Some(value) = data[source].as_u64() {
-            stats.insert(destination.into(), json!(value));
-        }
+    if let Some(level) = data["summonerLevel"].as_u64() {
+        stats.insert("summoner_level".into(), json!(level));
     }
     if stopped.load(Ordering::Relaxed) {
         return None;
@@ -301,41 +331,17 @@ fn fetch(client: &Client, lock: &Lockfile, stopped: &AtomicBool) -> Option<Map<S
         let best = solo
             .or_else(|| queue("RANKED_FLEX_SR"))
             .unwrap_or(&Value::Null);
-        save_rank(
-            &mut stats,
-            rank(&best["tier"]),
-            &best["division"],
-            &best["leaguePoints"],
+        stats.insert(
+            "rank_tier".into(),
+            json!(rank(&best["tier"]).unwrap_or("UNRANKED")),
         );
-        if let Some(tft) = queue("RANKED_TFT") {
-            let title = rank(&tft["tier"]).map_or_else(
-                || "Unranked".into(),
-                |tier| {
-                    let division = tft["division"]
-                        .as_str()
-                        .filter(|value| !matches!(*value, "" | "NA" | "NONE"))
-                        .unwrap_or("");
-                    format!(
-                        "{} · {} LP",
-                        format!("{tier} {division}").trim_end(),
-                        tft["leaguePoints"].as_i64().unwrap_or(0)
-                    )
-                },
-            );
-            stats.insert("tft_rank".into(), json!(title));
-        }
     }
     if stats.get("rank_tier").and_then(rank).is_none()
         && !stopped.load(Ordering::Relaxed)
         && let Some(data) = lock.request(client, Method::GET, "/lol-chat/v1/me", None)
         && let Some(tier) = rank(&data["lol"]["rankedLeagueTier"])
     {
-        save_rank(
-            &mut stats,
-            Some(tier),
-            &data["lol"]["rankedLeagueDivision"],
-            &Value::Null,
-        );
+        stats.insert("rank_tier".into(), json!(tier));
     }
     Some(stats)
 }
@@ -345,20 +351,6 @@ fn rank(value: &Value) -> Option<&str> {
         .as_str()
         .map(str::trim)
         .filter(|tier| !matches!(*tier, "" | "NONE" | "NA" | "UNRANKED"))
-}
-
-fn save_rank(stats: &mut Map<String, Value>, tier: Option<&str>, division: &Value, lp: &Value) {
-    stats.insert("rank_tier".into(), json!(tier.unwrap_or("UNRANKED")));
-    stats.insert(
-        "rank_division".into(),
-        json!(
-            division
-                .as_str()
-                .filter(|value| *value != "NA")
-                .unwrap_or("")
-        ),
-    );
-    stats.insert("rank_lp".into(), json!(lp.as_i64().unwrap_or(0)));
 }
 
 fn settings_payload(league: &Path) -> Option<Value> {
@@ -391,12 +383,13 @@ fn settings_payload(league: &Path) -> Option<Value> {
 
 pub fn update_available() -> io::Result<Option<String>> {
     let client = Client::builder()
+        .no_proxy()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(6))
         .build()
         .map_err(io::Error::other)?;
     let response = client
-        .get("https://api.github.com/repos/arthiee4/RiotSwitcher/releases/latest")
+        .get("https://api.github.com/repos/Hellfrosted/RiotSwitcher/releases/latest")
         .header("User-Agent", "RiotSwitcher")
         .header("Accept", "application/vnd.github+json")
         .send()

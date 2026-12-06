@@ -3,17 +3,57 @@
 use std::{
     io,
     os::windows::io::{FromRawHandle, OwnedHandle},
+    path::PathBuf,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
-    System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
+    Foundation::{CloseHandle, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
+    System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
     },
 };
 
 /// Lists the executable image name and PID of each process in a Windows snapshot.
 pub fn process_snapshot() -> io::Result<Vec<(String, u32)>> {
+    Ok(snapshot_entries()?
+        .into_iter()
+        .map(|(image, pid, _)| (image, pid))
+        .collect())
+}
+
+/// Same snapshot, plus each process's executable path when it can be queried
+/// (empty when access is denied). Callers that terminate processes must verify
+/// the path; a name alone is spoofable by any renamed binary.
+pub fn process_snapshot_with_paths() -> io::Result<Vec<(String, u32, PathBuf)>> {
+    Ok(snapshot_entries()?
+        .into_iter()
+        .map(|(image, pid, _)| (image, pid, executable_path(pid)))
+        .collect())
+}
+
+fn executable_path(pid: u32) -> PathBuf {
+    // SAFETY: PROCESS_QUERY_LIMITED_INFORMATION is the minimal right for
+    // QueryFullProcessImageNameW; the handle is closed once below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return PathBuf::new();
+    }
+    let mut buffer = [0u16; 1024];
+    let mut len = buffer.len() as u32;
+    // SAFETY: handle is valid, buffer/len point at writable storage.
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len) };
+    // SAFETY: handle came from OpenProcess above and is closed exactly once.
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return PathBuf::new();
+    }
+    PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]))
+}
+
+fn snapshot_entries() -> io::Result<Vec<(String, u32, ())>> {
     // SAFETY: TH32CS_SNAPPROCESS ignores the process ID and returns a new handle.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
@@ -39,6 +79,7 @@ pub fn process_snapshot() -> io::Result<Vec<(String, u32)>> {
         processes.push((
             String::from_utf16_lossy(&entry.szExeFile[..end]),
             entry.th32ProcessID,
+            (),
         ));
         // SAFETY: same valid handle and entry as the first call.
         if unsafe { Process32NextW(snapshot, &mut entry) } == 0 {

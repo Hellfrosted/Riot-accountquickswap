@@ -94,3 +94,13 @@ fn rename_preserves_profile_directory_and_patchline_after_reopen() -> io::Result
     assert_eq!(fs::read(session)?, b"profile-owned data");
     Ok(())
 }
+
+#[test]
+fn second_store_on_the_same_root_is_refused() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let first = Store::open(temp.path().to_owned())?;
+    assert!(Store::open(temp.path().to_owned()).is_err());
+    drop(first);
+    assert!(Store::open(temp.path().to_owned()).is_ok());
+    Ok(())
+}

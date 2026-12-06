@@ -1,6 +1,5 @@
 use crate::{
     file_change::{FileChange, apply_changes, exists_as},
-    session,
     store::{Profile, Store, read_json, write_json},
 };
 use riot_storage::contained_path;
@@ -76,27 +75,10 @@ pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
             return Some(path.to_owned());
         }
     }
-    for registry in [
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-    ] {
-        let key = format!(r"{registry}\Riot Game {product}");
-        if let Ok(output) = session::system_command("reg.exe")
-            .args(["query", &key, "/v", "InstallLocation"])
-            .output()
-            && output.status.success()
-            && let Some(path) = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter_map(|line| {
-                    line.split_once("REG_SZ")
-                        .map(|(_, value)| Path::new(value.trim()))
-                })
-                .find(|path| expected(path))
-        {
-            return Some(path.to_owned());
-        }
-    }
+    // No registry probing and no blind drive scan: both can silently select a
+    // stale or planted install. The associated-client entry and the product
+    // metadata above are Riot's own records; the sibling-folder fallback only
+    // extends the already-trusted Riot install location.
     let folders: &[&str] = if pbe {
         &["League of Legends (PBE)", "League of Legends PBE"]
     } else {
@@ -106,11 +88,6 @@ pub fn league_directory(riot_install: &Path, pbe: bool) -> Option<PathBuf> {
         .parent()
         .into_iter()
         .flat_map(|parent| folders.iter().map(move |folder| parent.join(folder)))
-        .chain(['C', 'D', 'E', 'F', 'G'].into_iter().flat_map(|drive| {
-            folders
-                .iter()
-                .map(move |folder| PathBuf::from(format!("{drive}:/Riot Games/{folder}")))
-        }))
         .find(|path| expected(path))
 }
 
@@ -189,7 +166,7 @@ fn stage_league(
     Ok(changes)
 }
 
-fn verify_master(master: &Path, source: &Profile) -> io::Result<bool> {
+fn verify_master(master: &Path, source: &Profile, pbe: bool) -> io::Result<bool> {
     if !valid_league_config(master)? {
         return Ok(false);
     }
@@ -197,8 +174,12 @@ fn verify_master(master: &Path, source: &Profile) -> io::Result<bool> {
     else {
         return Ok(false);
     };
+    // The master is shared, but patchlines are not: LIVE settings must never
+    // deploy into a PBE install (or vice versa). Masters captured before this
+    // field existed fail verification and fall back to the source profile.
     if metadata["schema_version"].as_f64() != Some(2.0)
         || metadata["source_directory"].as_str() != Some(source.directory_name.as_str())
+        || metadata["patchline"].as_str() != Some(if pbe { "pbe" } else { "live" })
     {
         return Ok(false);
     }
@@ -222,12 +203,17 @@ fn verify_master(master: &Path, source: &Profile) -> io::Result<bool> {
 pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Result<()> {
     let config = contained_path(league, "Config", false)?;
     let (role, _) = league_rules(store, profile);
-    if matches!(role, LeagueRole::Follower | LeagueRole::Unconfigured)
-        || !valid_league_config(&config)?
-    {
+    if matches!(role, LeagueRole::Unconfigured) || !valid_league_config(&config)? {
         return Ok(());
     }
     let profile_dir = store.profile_directory(&profile.directory_name)?;
+    if matches!(role, LeagueRole::Follower) {
+        // Keep this profile's own snapshot current without touching the
+        // shared master, so disabling sync later cannot resurrect settings
+        // frozen at whatever they were when sync was turned on.
+        let mut changes = stage_league(&config, &profile_dir, &SHARED_LEAGUE_FILES)?;
+        return apply_changes(&mut changes);
+    }
     let mut changes = stage_league(&config, &profile_dir, &SHARED_LEAGUE_FILES)?;
     if matches!(role, LeagueRole::Personal) {
         changes.extend(stage_league(&config, &profile_dir, &PERSONAL_LEAGUE_FILES)?);
@@ -261,6 +247,7 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
             &staging.path().join("metadata.json"),
             &json!({
                 "schema_version": 2,
+                "patchline": if crate::store::Patchline::resolve(profile, store.config("UsePbe").as_bool().unwrap_or(false)).is_pbe() { "pbe" } else { "live" },
                 "source_directory": profile.directory_name,
                 "source_display_name": profile.profile_name,
                 "captured_at_unix": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
@@ -282,7 +269,12 @@ pub fn deploy_league(store: &Store, league: &Path, profile: &Profile) -> io::Res
         (LeagueRole::Personal, _) => store.profile_directory(&profile.directory_name)?,
         (LeagueRole::Source | LeagueRole::Follower, Some(source)) => {
             let master = contained_path(store.root(), SHARED_DIR, false)?;
-            if verify_master(&master, source)? {
+            let pbe = crate::store::Patchline::resolve(
+                profile,
+                store.config("UsePbe").as_bool().unwrap_or(false),
+            )
+            .is_pbe();
+            if verify_master(&master, source, pbe)? {
                 master
             } else {
                 store.profile_directory(&source.directory_name)?
