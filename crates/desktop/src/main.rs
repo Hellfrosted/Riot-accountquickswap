@@ -308,6 +308,16 @@ impl Desktop {
         for (name, pbe, background) in [
             ("Example Live", false, "preset/13.webp"),
             ("Example PBE", true, "preset/18.webp"),
+            ("Sample 03", false, "preset/9.webp"),
+            ("Sample 04", true, "preset/11.webp"),
+            ("Sample 05", false, "preset/12.webp"),
+            ("Sample 06", true, "preset/14.webp"),
+            ("Sample 07", false, "preset/15.webp"),
+            ("Sample 08", true, "preset/16.webp"),
+            ("Sample 09", false, "preset/17.webp"),
+            ("Sample 10", true, "preset/19.webp"),
+            ("Sample 11", false, "preset/20.webp"),
+            ("Sample 12", true, "preset/league-ahri.webp"),
         ] {
             let mut profile = Profile::empty();
             profile.profile_name = name.into();
