@@ -1,5 +1,8 @@
 use crate::assets::asset;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
+use rodio::{
+    ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate, Source,
+    buffer::SamplesBuffer,
+};
 use std::{
     io::Cursor,
     time::{Duration, Instant},
@@ -57,6 +60,10 @@ impl Cue {
 pub struct Audio {
     output: Option<MixerDeviceSink>,
     last_hover: Option<Instant>,
+    // Decoded samples keyed by clip pointer. Hover/click cues repeat constantly;
+    // decoding Vorbis on the UI thread per play was the felt hitch. Bounded:
+    // a handful of sub-second clips, filled only after the user interacts.
+    cache: Vec<(usize, ChannelCount, SampleRate, Vec<f32>)>,
 }
 
 impl Audio {
@@ -71,6 +78,31 @@ impl Audio {
             }
             self.last_hover = Some(now);
         }
+        self.ensure_sink();
+        let Some(output) = &self.output else { return };
+        let (bytes, db) = cue.clip(style);
+        let key = bytes.as_ptr() as usize;
+        let source = if let Some((_, channels, rate, samples)) =
+            self.cache.iter().find(|(clip, ..)| *clip == key)
+        {
+            SamplesBuffer::new(*channels, *rate, samples.clone())
+        } else if let Ok(decoder) = Decoder::new_vorbis(Cursor::new(bytes)) {
+            let (channels, rate) = (decoder.channels(), decoder.sample_rate());
+            let samples: Vec<f32> = decoder.collect();
+            if self.cache.len() < 16 && !samples.is_empty() && !samples.iter().all(|s| *s == 0.0) {
+                self.cache.push((key, channels, rate, samples.clone()));
+            }
+            SamplesBuffer::new(channels, rate, samples)
+        } else {
+            return;
+        };
+        let player = Player::connect_new(output.mixer());
+        player.set_volume(10.0_f32.powf(db / 20.0));
+        player.append(source);
+        player.detach();
+    }
+
+    fn ensure_sink(&mut self) {
         if self.output.is_none() {
             self.output = DeviceSinkBuilder::open_default_sink()
                 .ok()
@@ -78,14 +110,6 @@ impl Audio {
                     output.log_on_drop(false);
                     output
                 });
-        }
-        let Some(output) = &self.output else { return };
-        let (bytes, db) = cue.clip(style);
-        if let Ok(source) = Decoder::new_vorbis(Cursor::new(bytes)) {
-            let player = Player::connect_new(output.mixer());
-            player.set_volume(10.0_f32.powf(db / 20.0));
-            player.append(source);
-            player.detach();
         }
     }
 }

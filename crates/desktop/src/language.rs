@@ -38,27 +38,27 @@ type Bundle = FluentBundle<FluentResource>;
 #[derive(Clone, Copy)]
 pub struct Localizer {
     selected: &'static Bundle,
-    english: &'static Bundle,
+}
+
+fn bundle(index: usize) -> &'static Bundle {
+    // Parse only the catalogs actually used (selected + English fallback on
+    // a miss) instead of all six at first view.
+    static BUNDLES: OnceLock<[OnceLock<Bundle>; LANGUAGES.len()]> = OnceLock::new();
+    let bundles = BUNDLES.get_or_init(|| std::array::from_fn(|_| OnceLock::new()));
+    bundles[index].get_or_init(|| {
+        let (tag, source) = SOURCES[index];
+        let resource = FluentResource::try_new(source.to_owned())
+            .unwrap_or_else(|(_, errors)| panic!("Invalid Fluent catalog {tag}: {errors:?}"));
+        let mut bundle = Bundle::new_concurrent(vec![tag.parse().expect("valid locale tag")]);
+        bundle.add_resource(resource).expect("unique message IDs");
+        bundle
+    })
 }
 
 impl Localizer {
     pub fn new(locale: &str) -> Self {
-        static BUNDLES: OnceLock<[Bundle; LANGUAGES.len()]> = OnceLock::new();
-        let bundles = BUNDLES.get_or_init(|| {
-            SOURCES.map(|(tag, source)| {
-                let resource =
-                    FluentResource::try_new(source.to_owned()).unwrap_or_else(|(_, errors)| {
-                        panic!("Invalid Fluent catalog {tag}: {errors:?}")
-                    });
-                let mut bundle =
-                    Bundle::new_concurrent(vec![tag.parse().expect("valid locale tag")]);
-                bundle.add_resource(resource).expect("unique message IDs");
-                bundle
-            })
-        });
         Self {
-            selected: &bundles[locale_index(locale)],
-            english: &bundles[0],
+            selected: bundle(locale_index(locale)),
         }
     }
 
@@ -74,7 +74,7 @@ impl Localizer {
             (errors.is_empty() && !output.trim().is_empty()).then_some(output)
         };
         resolve(self.selected)
-            .or_else(|| resolve(self.english))
+            .or_else(|| resolve(bundle(0)))
             .unwrap_or_else(|| Cow::Owned(id.to_owned()))
     }
 }

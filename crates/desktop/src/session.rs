@@ -4,7 +4,10 @@ use crate::{
     storage::{contained_path, reject_reparse_point},
     store::{Patchline, Profile, Store, invalid},
 };
-pub use riot_processes::{process_snapshot, process_snapshot_with_paths};
+pub use riot_processes::{
+    authenticode_signer_contains, process_snapshot_matching, process_snapshot_with_paths_matching,
+    terminate_pids, wait_processes_exited,
+};
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
     collections::HashSet,
@@ -200,19 +203,9 @@ impl RiotClient {
 /// domain. A filename check is therefore not authentication: refuse to run
 /// anything that is not a validly Riot-signed executable.
 fn verify_riot_signature(executable: &Path) -> io::Result<()> {
-    let output = system_command(r"WindowsPowerShell\v1.0\powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; \
-             if ($s.Status -ne 'Valid') { exit 1 }; \
-             $s.SignerCertificate.Subject",
-        ])
-        .arg(executable)
-        .output()?;
-    let subject = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !subject.contains("Riot Games") {
+    // Direct WinVerifyTrust instead of spawning PowerShell per launch
+    // (~0.5s). Any doubt (bad chain, revocation, wrong signer) refuses.
+    if !authenticode_signer_contains(executable, "Riot Games") {
         return Err(invalid(
             "RiotClientServices.exe is not signed by Riot Games, so it was not started. \
              Reinstall the Riot Client or set its folder in Settings.",
@@ -420,43 +413,103 @@ fn under_riot_games(path: &Path) -> bool {
     })
 }
 
-fn riot_targets(processes: &[(String, u32, PathBuf)], images: &[&str]) -> Vec<(String, u32)> {
+fn riot_targets(processes: &[(String, u32, PathBuf, u32)], images: &[&str]) -> Vec<(String, u32)> {
     processes
         .iter()
-        .filter(|(image, _, path)| {
+        .filter(|(image, _, path, _)| {
             images.iter().any(|name| image.eq_ignore_ascii_case(name)) && under_riot_games(path)
         })
-        .map(|(image, pid, _)| (image.clone(), *pid))
+        .map(|(image, pid, _, _)| (image.clone(), *pid))
         .collect()
 }
 
+fn riot_snapshot() -> io::Result<Vec<(String, u32, PathBuf, u32)>> {
+    let mut images = PROCESSES.to_vec();
+    images.extend(GAME_PROCESSES);
+    process_snapshot_with_paths_matching(&images)
+}
+
 fn stop_riot() -> io::Result<()> {
-    let processes = process_snapshot_with_paths()?;
+    let processes = riot_snapshot()?;
     if !riot_targets(&processes, GAME_PROCESSES).is_empty() {
         return Err(invalid(
             "Close League of Legends or VALORANT before switching accounts.",
         ));
     }
     // Graceful first (WM_CLOSE via taskkill without /F); survivors are
-    // force-killed by PID in confirm_shutdown.
+    // force-killed by PID in confirm_shutdown. The grace window polls instead
+    // of sleeping blind: a client that exits at once lets the switch proceed
+    // immediately, while one that is still closing keeps the full grace
+    // before any force-kill is considered.
+    let mut closing = Vec::new();
     for (_, pid) in riot_targets(&processes, PROCESSES) {
-        let _ = system_command("taskkill.exe")
+        if let Ok(child) = system_command("taskkill.exe")
             .args(["/T", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .spawn()
+        {
+            closing.push(child);
+        }
     }
-    thread::sleep(Duration::from_millis(1500));
+    for mut child in closing {
+        let _ = child.wait();
+    }
+    let grace_deadline = Instant::now() + Duration::from_millis(1500);
+    let mut consecutive_clear = 0;
+    loop {
+        if riot_targets(&riot_snapshot()?, PROCESSES).is_empty() {
+            consecutive_clear += 1;
+            if consecutive_clear >= 2 {
+                // Two path-validated clean snapshots: the same evidence the
+                // confirmation below would collect, without re-polling.
+                return Ok(());
+            }
+        } else {
+            consecutive_clear = 0;
+        }
+        if Instant::now() >= grace_deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
     confirm_shutdown(
         PROCESSES,
-        process_snapshot_with_paths,
+        || process_snapshot_with_paths_matching(PROCESSES),
         under_riot_games,
         kill_process_trees,
+        |targets, timeout| {
+            let pids: Vec<u32> = targets.iter().map(|(_, pid, _)| *pid).collect();
+            wait_processes_exited(&pids, timeout)
+        },
     )
 }
 
-fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
-    for (_, pid) in targets {
+fn kill_process_trees(targets: &[(String, u32, u32)]) -> io::Result<()> {
+    // Direct termination avoids a taskkill process spawn per PID. Access can
+    // still be denied (an elevated client), so keep taskkill as the fallback;
+    // the caller verifies the result with another snapshot either way.
+    // Descendants come from the same snapshot's parent links (children
+    // before parents); a namesake survivor is retried by the caller loop.
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (_, pid, parent) in targets {
+        children.entry(*parent).or_default().push(*pid);
+    }
+    let mut order = Vec::with_capacity(targets.len());
+    let mut stack: Vec<u32> = targets.iter().map(|(_, pid, _)| *pid).collect();
+    while let Some(pid) = stack.pop() {
+        if pid == 0 {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+        order.push(pid);
+    }
+    if terminate_pids(&order).is_ok() {
+        return Ok(());
+    }
+    for (_, pid, _) in targets {
         // A process can exit between the snapshot and taskkill. The caller
         // verifies the actual result with another snapshot rather than
         // trusting the command's status.
@@ -471,38 +524,53 @@ fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
 
 fn confirm_shutdown(
     images: &[&str],
-    snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf)>>,
+    snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf, u32)>>,
     validate_path: impl Fn(&Path) -> bool,
-    kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
+    kill: impl Fn(&[(String, u32, u32)]) -> io::Result<()>,
+    wait_killed: impl Fn(&[(String, u32, u32)], Duration) -> bool,
 ) -> io::Result<()> {
-    const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
-    const RETRY_INTERVAL: Duration = Duration::from_millis(500);
-    let deadline = Instant::now() + Duration::from_secs(6);
+    const CONFIRM_INTERVAL: Duration = Duration::from_millis(25);
+    const FAST_CONFIRM_INTERVAL: Duration = Duration::from_millis(5);
+    const RETRY_INTERVAL: Duration = Duration::from_millis(250);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(6);
     let mut clear = false;
+    // Set when the wait after a kill saw every targeted PID exit: the next
+    // clean snapshot then suffices on its own (the handle wait already
+    // proved those PIDs gone; the snapshot covers a same-image respawn).
+    let mut waited = false;
     let mut next_kill = Instant::now();
     while Instant::now() < deadline {
         let processes = snapshot()?;
-        let running: Vec<(String, u32)> = processes
+        let running: Vec<(String, u32, u32)> = processes
             .iter()
-            .filter(|(image, _, path)| {
+            .filter(|(image, _, path, _)| {
                 images.iter().any(|name| image.eq_ignore_ascii_case(name)) && validate_path(path)
             })
-            .map(|(image, pid, _)| (image.clone(), *pid))
+            .map(|(image, pid, _, parent)| (image.clone(), *pid, *parent))
             .collect();
         if running.is_empty() {
-            if clear {
+            if clear || waited {
                 return Ok(());
             }
             clear = true;
         } else {
             clear = false;
+            waited = false;
             if Instant::now() >= next_kill {
                 kill(&running)?;
                 next_kill = Instant::now() + RETRY_INTERVAL;
+                waited = wait_killed(&running, RETRY_INTERVAL);
                 continue;
             }
         }
-        thread::sleep(CONFIRM_INTERVAL);
+        // Exits land within the first second after a kill; poll fast then,
+        // and ease off to the cheaper cadence for a lingering process.
+        thread::sleep(if started.elapsed() < Duration::from_secs(1) {
+            FAST_CONFIRM_INTERVAL
+        } else {
+            CONFIRM_INTERVAL
+        });
     }
     Err(invalid(
         "Could not verify that Riot games and the client closed. Close them manually and retry.",
@@ -523,11 +591,9 @@ pub fn system_command(program: &str) -> Command {
 pub fn clean_logs(store: &Store) -> io::Result<String> {
     // Purging while Riot is writing logs invites torn files and half-deleted
     // crash bundles; refuse until the client is closed.
-    if process_snapshot().is_ok_and(|processes| {
-        processes
-            .iter()
-            .any(|(image, _)| image.eq_ignore_ascii_case("RiotClientServices.exe"))
-    }) {
+    if process_snapshot_matching(&["RiotClientServices.exe"])
+        .is_ok_and(|processes| !processes.is_empty())
+    {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "Close the Riot Client before cleaning its logs.",
@@ -635,8 +701,8 @@ pub fn vanguard(start: bool) -> io::Result<String> {
         }
         Ok("Vanguard started".into())
     } else {
-        if let Ok(processes) = process_snapshot_with_paths() {
-            for (_, pid, _) in processes.iter().filter(|(image, _, path)| {
+        if let Ok(processes) = process_snapshot_with_paths_matching(&["vgtray.exe"]) {
+            for (_, pid, _, _) in processes.iter().filter(|(image, _, path, _)| {
                 image.eq_ignore_ascii_case("vgtray.exe")
                     && path.components().any(|c| {
                         c.as_os_str()

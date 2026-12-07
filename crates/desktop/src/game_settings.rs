@@ -386,6 +386,13 @@ pub(crate) fn write_settings(
     Ok(())
 }
 
+const TARGET_IMAGES: [&str; 4] = [
+    "TFTClient.exe",
+    "TFTClient-Win64-Shipping.exe",
+    "VALORANT.exe",
+    "VALORANT-Win64-Shipping.exe",
+];
+
 pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()> {
     let mut snapshot_of_processes = None;
     for target in Target::ALL.into_iter().filter(|target| {
@@ -393,7 +400,8 @@ pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()
             && source_profile(store, target.source_key())
                 .is_some_and(|source| source.directory_name == previous.directory_name)
     }) {
-        let processes = snapshot_of_processes.get_or_insert_with(session::process_snapshot);
+        let processes = snapshot_of_processes
+            .get_or_insert_with(|| session::process_snapshot_matching(&TARGET_IMAGES));
         if !processes
             .as_ref()
             .is_ok_and(|processes| target.stopped(processes))
@@ -413,8 +421,18 @@ pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()
 }
 
 pub fn deploy(store: &Store, local: &Path) -> io::Result<()> {
+    // One filtered snapshot shared by all targets (as capture already does)
+    // instead of a full enumeration per target at publish time; taken lazily
+    // on first publish so sync-disabled deploys pay nothing. The
+    // settings-file re-read in the publish guard still catches a game
+    // starting mid-deploy.
+    let processes: std::cell::RefCell<Option<Vec<(String, u32)>>> = std::cell::RefCell::new(None);
     deploy_with(store, local, |target| {
-        session::process_snapshot().is_ok_and(|processes| target.stopped(&processes))
+        let mut slot = processes.borrow_mut();
+        if slot.is_none() {
+            *slot = session::process_snapshot_matching(&TARGET_IMAGES).ok();
+        }
+        slot.as_ref().is_some_and(|p| target.stopped(p))
     })
 }
 
