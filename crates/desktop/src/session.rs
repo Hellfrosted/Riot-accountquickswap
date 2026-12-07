@@ -5,8 +5,8 @@ use crate::{
     store::{Patchline, Profile, Store, invalid},
 };
 pub use riot_processes::{
-    authenticode_signer_contains, process_snapshot, process_snapshot_matching,
-    process_snapshot_with_paths_matching, terminate_trees, wait_processes_exited,
+    authenticode_signer_contains, process_snapshot_matching, process_snapshot_with_paths_matching,
+    terminate_pids, wait_processes_exited,
 };
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
@@ -413,17 +413,17 @@ fn under_riot_games(path: &Path) -> bool {
     })
 }
 
-fn riot_targets(processes: &[(String, u32, PathBuf)], images: &[&str]) -> Vec<(String, u32)> {
+fn riot_targets(processes: &[(String, u32, PathBuf, u32)], images: &[&str]) -> Vec<(String, u32)> {
     processes
         .iter()
-        .filter(|(image, _, path)| {
+        .filter(|(image, _, path, _)| {
             images.iter().any(|name| image.eq_ignore_ascii_case(name)) && under_riot_games(path)
         })
-        .map(|(image, pid, _)| (image.clone(), *pid))
+        .map(|(image, pid, _, _)| (image.clone(), *pid))
         .collect()
 }
 
-fn riot_snapshot() -> io::Result<Vec<(String, u32, PathBuf)>> {
+fn riot_snapshot() -> io::Result<Vec<(String, u32, PathBuf, u32)>> {
     let mut images = PROCESSES.to_vec();
     images.extend(GAME_PROCESSES);
     process_snapshot_with_paths_matching(&images)
@@ -479,21 +479,37 @@ fn stop_riot() -> io::Result<()> {
         under_riot_games,
         kill_process_trees,
         |targets, timeout| {
-            let pids: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
+            let pids: Vec<u32> = targets.iter().map(|(_, pid, _)| *pid).collect();
             wait_processes_exited(&pids, timeout)
         },
     )
 }
 
-fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
+fn kill_process_trees(targets: &[(String, u32, u32)]) -> io::Result<()> {
     // Direct termination avoids a taskkill process spawn per PID. Access can
     // still be denied (an elevated client), so keep taskkill as the fallback;
     // the caller verifies the result with another snapshot either way.
-    let roots: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
-    if terminate_trees(&roots).is_ok() {
+    // Descendants come from the same snapshot's parent links (children
+    // before parents); a namesake survivor is retried by the caller loop.
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (_, pid, parent) in targets {
+        children.entry(*parent).or_default().push(*pid);
+    }
+    let mut order = Vec::with_capacity(targets.len());
+    let mut stack: Vec<u32> = targets.iter().map(|(_, pid, _)| *pid).collect();
+    while let Some(pid) = stack.pop() {
+        if pid == 0 {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+        order.push(pid);
+    }
+    if terminate_pids(&order).is_ok() {
         return Ok(());
     }
-    for (_, pid) in targets {
+    for (_, pid, _) in targets {
         // A process can exit between the snapshot and taskkill. The caller
         // verifies the actual result with another snapshot rather than
         // trusting the command's status.
@@ -508,10 +524,10 @@ fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
 
 fn confirm_shutdown(
     images: &[&str],
-    snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf)>>,
+    snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf, u32)>>,
     validate_path: impl Fn(&Path) -> bool,
-    kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
-    wait_killed: impl Fn(&[(String, u32)], Duration) -> bool,
+    kill: impl Fn(&[(String, u32, u32)]) -> io::Result<()>,
+    wait_killed: impl Fn(&[(String, u32, u32)], Duration) -> bool,
 ) -> io::Result<()> {
     const CONFIRM_INTERVAL: Duration = Duration::from_millis(25);
     const FAST_CONFIRM_INTERVAL: Duration = Duration::from_millis(5);
@@ -526,12 +542,12 @@ fn confirm_shutdown(
     let mut next_kill = Instant::now();
     while Instant::now() < deadline {
         let processes = snapshot()?;
-        let running: Vec<(String, u32)> = processes
+        let running: Vec<(String, u32, u32)> = processes
             .iter()
-            .filter(|(image, _, path)| {
+            .filter(|(image, _, path, _)| {
                 images.iter().any(|name| image.eq_ignore_ascii_case(name)) && validate_path(path)
             })
-            .map(|(image, pid, _)| (image.clone(), *pid))
+            .map(|(image, pid, _, parent)| (image.clone(), *pid, *parent))
             .collect();
         if running.is_empty() {
             if clear || waited {
@@ -686,7 +702,7 @@ pub fn vanguard(start: bool) -> io::Result<String> {
         Ok("Vanguard started".into())
     } else {
         if let Ok(processes) = process_snapshot_with_paths_matching(&["vgtray.exe"]) {
-            for (_, pid, _) in processes.iter().filter(|(image, _, path)| {
+            for (_, pid, _, _) in processes.iter().filter(|(image, _, path, _)| {
                 image.eq_ignore_ascii_case("vgtray.exe")
                     && path.components().any(|c| {
                         c.as_os_str()

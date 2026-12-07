@@ -58,20 +58,22 @@ pub fn process_snapshot_matching(images: &[&str]) -> io::Result<Vec<(String, u32
 
 /// Same snapshot, keeping only processes whose image matches `images`
 /// (case-insensitive), each with its executable path when it can be queried
-/// (empty when access is denied). Callers that terminate processes must verify
-/// the path; a name alone is spoofable by any renamed binary.
+/// (empty when access is denied) and its parent PID. Callers that terminate
+/// processes must verify the path; a name alone is spoofable by any renamed
+/// binary.
 ///
 /// Filtering at enumeration time keeps polling callers (shutdown confirmation
 /// every few milliseconds) out of hundreds of OpenProcess path queries and
-/// per-process allocations per snapshot.
+/// per-process allocations per snapshot. The parent PID lets callers build a
+/// kill tree from this one snapshot instead of enumerating twice.
 pub fn process_snapshot_with_paths_matching(
     images: &[&str],
-) -> io::Result<Vec<(String, u32, PathBuf)>> {
+) -> io::Result<Vec<(String, u32, PathBuf, u32)>> {
     Ok(collect_entries(Some(images), true)?
         .into_iter()
-        .map(|(image, pid, _)| {
+        .map(|(image, pid, parent)| {
             let path = executable_path(pid);
-            (image, pid, path)
+            (image, pid, path, parent)
         })
         .collect())
 }
@@ -109,33 +111,20 @@ fn executable_path(pid: u32) -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]))
 }
 
-/// Terminates each root PID and every descendant it has in a fresh snapshot,
-/// children before parents. A root that already exited is success, not an
-/// error. This replaces spawning `taskkill /F /T` per PID (a process creation
-/// plus interpreter startup per target) with direct handle operations;
-/// callers that need a fallback for access-denied targets (e.g. an elevated
-/// client) keep their own.
-pub fn terminate_trees(roots: &[u32]) -> io::Result<()> {
-    // Only pid/parent links are needed here; skip per-process image strings.
-    let entries = collect_entries(None, false)?;
-    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
-    for (_, pid, parent) in &entries {
-        children.entry(*parent).or_default().push(*pid);
-    }
-    let mut order = Vec::new();
-    let mut stack: Vec<u32> = roots.to_vec();
-    while let Some(pid) = stack.pop() {
-        if pid == 0 {
+/// Terminates each PID directly (no snapshot, no process spawn). A PID that
+/// already exited is success, not an error. This replaces spawning
+/// `taskkill /F /T` per PID (a process creation plus interpreter startup per
+/// target) with direct handle operations; callers that need a fallback for
+/// access-denied targets (e.g. an elevated client) keep their own. Callers
+/// pass the full kill order (descendants included, built from a snapshot's
+/// parent links) so no second enumeration is spent here.
+pub fn terminate_pids(pids: &[u32]) -> io::Result<()> {
+    let mut failure = None;
+    for pid in pids {
+        if *pid == 0 {
             continue;
         }
-        if let Some(kids) = children.get(&pid) {
-            stack.extend(kids.iter().copied());
-        }
-        order.push(pid);
-    }
-    let mut failure = None;
-    for pid in order {
-        if let Err(error) = terminate_pid(pid)
+        if let Err(error) = terminate_pid(*pid)
             && failure.is_none()
         {
             failure = Some(error);

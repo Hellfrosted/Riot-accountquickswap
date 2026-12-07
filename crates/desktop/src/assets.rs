@@ -31,7 +31,6 @@ pub const FONTS: &[&[u8]] = &[
     asset!("fonts/BeaufortforLoL-Bold.otf"),
     asset!("fonts/Spiegel-Regular.otf"),
     asset!("fonts/Spiegel-Bold.otf"),
-    asset!("fonts/Raleway-Regular.ttf"),
     asset!("fonts/Raleway-Bold.ttf"),
 ];
 

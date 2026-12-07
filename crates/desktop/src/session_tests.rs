@@ -1,4 +1,5 @@
 use super::*;
+use riot_processes::process_snapshot;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -136,7 +137,7 @@ fn benchmark_switch() -> io::Result<()> {
                         |_| true,
                         kill_process_trees,
                         |targets, timeout| {
-                            let pids: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
+                            let pids: Vec<u32> = targets.iter().map(|(_, pid, _)| *pid).collect();
                             wait_processes_exited(&pids, timeout)
                         },
                     )
@@ -179,7 +180,7 @@ fn benchmark_switch() -> io::Result<()> {
 fn clean_shutdown_does_not_spawn_taskkill() -> io::Result<()> {
     confirm_shutdown(
         &["fixture.exe"],
-        || Ok(vec![("unrelated.exe".into(), 1, PathBuf::new())]),
+        || Ok(vec![("unrelated.exe".into(), 1, PathBuf::new(), 0)]),
         |_| true,
         |_| panic!("nothing to stop"),
         |_, _| false,
@@ -196,7 +197,7 @@ fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Resu
             let scan = scans.get();
             scans.set(scan + 1);
             if scan == 1 || (scan >= 3 && kills.get() < 2) {
-                Ok(vec![("Fixture.EXE".into(), 1, PathBuf::new())])
+                Ok(vec![("Fixture.EXE".into(), 1, PathBuf::new(), 0)])
             } else {
                 Ok(Vec::new())
             }
@@ -205,7 +206,7 @@ fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Resu
         |running| {
             let names: Vec<String> = running
                 .iter()
-                .map(|(name, _)| name.to_ascii_lowercase())
+                .map(|(name, _, _)| name.to_ascii_lowercase())
                 .collect();
             assert_eq!(names, ["fixture.exe"]);
             kills.set(kills.get() + 1);
@@ -224,11 +225,13 @@ fn same_named_process_outside_a_riot_folder_is_not_a_target() {
             "LeagueClient.exe".into(),
             7,
             PathBuf::from(r"C:\Temp\LeagueClient.exe"),
+            0,
         ),
         (
             "LeagueClient.exe".into(),
             9,
             PathBuf::from(r"C:\Riot Games\League of Legends\LeagueClient.exe"),
+            0,
         ),
     ];
     assert_eq!(
