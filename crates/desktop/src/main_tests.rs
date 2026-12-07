@@ -180,7 +180,7 @@ fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
     let damaged = cache.load(b"not an image".as_slice());
     assert!(damaged.wait().is_err());
     let valid =
-        cache.load(assets::asset!("backgrounds/profiles_bg/valorant-astra.webp").as_slice());
+        cache.load(assets::asset!("backgrounds/profiles_bg/044-valorant-astra.webp").as_slice());
     assert!(valid.wait().is_ok());
 
     let mut runtime = preview_runtime(desktop);
@@ -329,7 +329,7 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
     let preset = "preset/valorant-breach.webp";
     assert!(desktop.select_background(preset));
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
+        .join("assets/backgrounds/profiles_bg/044-valorant-astra.webp");
     desktop.upload_background(&source).unwrap();
     let original_bytes = fs::read(source).unwrap();
 
@@ -890,7 +890,7 @@ fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
 fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
     let mut desktop = editor_desktop();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
+        .join("assets/backgrounds/profiles_bg/044-valorant-astra.webp");
     desktop.upload_background(&source).unwrap();
     let original = desktop.editor.upload.as_ref().unwrap();
     let image_id = original.preview.id();
@@ -910,7 +910,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
         assert_eq!(upload.bytes, original_bytes);
     });
 
-    let replacement = source.with_file_name("valorant-breach.webp");
+    let replacement = source.with_file_name("045-valorant-breach.webp");
     let replacement_bytes = fs::read(&replacement).unwrap();
     press(&mut runtime, Key::Enter, 0.04);
     resolve_dialog(&mut runtime, Some(replacement), 0.05);
@@ -932,7 +932,7 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
     let preset = Gallery::League.presets().next().unwrap();
     desktop.select_background(preset);
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
+        .join("assets/backgrounds/profiles_bg/044-valorant-astra.webp");
     let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     for (time, choice) in [(0.02, None), (0.04, Some(fixture))] {
         press_enter(&mut runtime, "upload-background", time);
@@ -1011,7 +1011,7 @@ fn card_artwork_preview_falls_back_when_a_saved_upload_cannot_decode() {
     let damaged = cache.load(b"not an image".as_slice());
     assert!(damaged.wait().is_err());
     let valid =
-        cache.load(assets::asset!("backgrounds/profiles_bg/valorant-astra.webp").as_slice());
+        cache.load(assets::asset!("backgrounds/profiles_bg/044-valorant-astra.webp").as_slice());
     assert!(valid.wait().is_ok());
     let mut runtime = preview_runtime(desktop);
     for (time, image, caption) in [
