@@ -54,7 +54,9 @@ fn default_text_scale() -> f64 {
 }
 
 fn default_window_size() -> [f64; 2] {
-    [1280.0, 720.0]
+    // First-frame CPU raster scales with window device pixels; start at the
+    // supported minimum instead of 1280x720. Resizing persists as before.
+    [960.0, 540.0]
 }
 
 /// Persisted app configuration with typed fields. Unknown keys from newer or
@@ -131,7 +133,7 @@ impl Default for AppConfig {
             theme_mode: None,
             accent_color: None,
             text_scale: 1.0,
-            window_size: [1280.0, 720.0],
+            window_size: [960.0, 540.0],
             sync_settings_enabled: None,
             sync_game_settings: false,
             sync_riot_client_settings: false,
