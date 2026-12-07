@@ -510,8 +510,10 @@ fn confirm_shutdown(
     kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
 ) -> io::Result<()> {
     const CONFIRM_INTERVAL: Duration = Duration::from_millis(25);
+    const FAST_CONFIRM_INTERVAL: Duration = Duration::from_millis(10);
     const RETRY_INTERVAL: Duration = Duration::from_millis(250);
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(6);
     let mut clear = false;
     let mut next_kill = Instant::now();
     while Instant::now() < deadline {
@@ -536,7 +538,13 @@ fn confirm_shutdown(
                 continue;
             }
         }
-        thread::sleep(CONFIRM_INTERVAL);
+        // Exits land within the first second after a kill; poll fast then,
+        // and ease off to the cheaper cadence for a lingering process.
+        thread::sleep(if started.elapsed() < Duration::from_secs(1) {
+            FAST_CONFIRM_INTERVAL
+        } else {
+            CONFIRM_INTERVAL
+        });
     }
     Err(invalid(
         "Could not verify that Riot games and the client closed. Close them manually and retry.",
