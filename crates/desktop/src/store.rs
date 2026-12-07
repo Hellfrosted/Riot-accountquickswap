@@ -790,31 +790,60 @@ fn acquire_session_lock() -> io::Result<File> {
     Ok(lock)
 }
 
-/// Restrict the data root to SYSTEM + the current user. Best-effort: failure
-/// leaves inherited ACLs in place rather than blocking startup.
+/// Restrict the data root to SYSTEM + the current user. Best-effort, and
+/// ordered so it can never lock the owner out: explicit inheritable grants
+/// (by SID, recursively over existing children) are applied and verified
+/// first; inheritance is stripped only after that succeeds. A grant without
+/// (OI)(CI) here previously left subfolders/files with no access at all.
 #[cfg(not(test))]
 fn harden_data_acl(root: &Path) {
     if env::var_os("RIOT_SWITCHER_PREVIEW").is_some_and(|value| value == "1") {
         return;
     }
-    let user = env::var_os("USERNAME").unwrap_or_default();
-    if user.is_empty() {
+    let Some(sid) = current_user_sid() else {
+        return;
+    };
+    let granted = crate::session::system_command("icacls.exe")
+        .arg(root)
+        .args([
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)(F)",
+            &format!("*{sid}:(OI)(CI)(F)"),
+            "/T",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !granted {
         return;
     }
-    let domain = env::var_os("USERDOMAIN").unwrap_or_default();
-    let principal = if domain.is_empty() || domain == user {
-        user.to_string_lossy().into_owned()
-    } else {
-        format!("{}\\{}", domain.to_string_lossy(), user.to_string_lossy())
-    };
     let _ = crate::session::system_command("icacls.exe")
         .arg(root)
-        .args(["/inheritance:r", "/grant:r", "SYSTEM:F"])
-        .arg(format!("{principal}:F"))
+        .args(["/inheritance:r"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
+}
+
+#[cfg(not(test))]
+fn current_user_sid() -> Option<String> {
+    let output = crate::session::system_command("whoami.exe")
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let start = text.find("S-1-5-")?;
+    let sid: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    (!sid.is_empty()).then_some(sid)
 }
 
 #[cfg(test)]
