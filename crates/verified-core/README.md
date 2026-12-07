@@ -23,8 +23,7 @@ share a revision in the workspace manifest and desktop manifest.
 `verify.ps1` runs Verus with `--no-cheating`. It checks the Windows archive
 against SHA256 `40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4`
 before extracting it in `target/verus/`. Pass `-VerusPath` to use a trusted local Verus
-installation whose reported version matches the pin. The optional Windows
-workflow runs `./scripts/check.ps1`, the same gate as the local hook.
+installation whose reported version matches the pin.
 
 ## Proof coverage
 

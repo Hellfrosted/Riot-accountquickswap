@@ -35,9 +35,12 @@ try {
         throw 'Cannot read the Rust toolchain pin from rust-toolchain.toml.'
     }
     $pinned = $Matches[1]
+    # The toolchain file's channel cannot carry a host tuple; rustup expands
+    # the bare channel with the host for the installed toolchain name.
+    $expected = @($pinned, "$pinned-x86_64-pc-windows-msvc")
     $active = rustup show active-toolchain
-    if ($LASTEXITCODE -ne 0 -or ($active -split '\s+')[0] -cne $pinned) {
-        throw "Select $pinned before running the checks (active: $active)."
+    if ($LASTEXITCODE -ne 0 -or ($active -split '\s+')[0] -cnotin $expected) {
+        throw "Select $pinned (installed as $($expected[-1])) before running the checks (active: $active)."
     }
 
     $metadata = cargo metadata --locked --no-deps --format-version 1

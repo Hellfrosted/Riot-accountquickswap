@@ -249,9 +249,8 @@ check `target/release/riot-switcher.exe` with `RIOT_SWITCHER_PREVIEW=1`.
 The real Riot login and session round trip still needs a separate manual check
 with a test account when changing that integration.
 
-CI runs the same gate on pushes and pull requests, plus a weekly full run
-(`check.ps1 -Full`, including release builds) on a clean runner. There is no
-automated publishing step; release artifacts are still produced manually.
+There is no automated publishing step; release artifacts are still produced
+manually.
 
 ## AI Usage
 
