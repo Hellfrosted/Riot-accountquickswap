@@ -27,10 +27,25 @@ pub fn process_snapshot() -> io::Result<Vec<(String, u32)>> {
 /// Same snapshot, plus each process's executable path when it can be queried
 /// (empty when access is denied). Callers that terminate processes must verify
 /// the path; a name alone is spoofable by any renamed binary.
-pub fn process_snapshot_with_paths() -> io::Result<Vec<(String, u32, PathBuf)>> {
+///
+/// Querying a path costs an OpenProcess + QueryFullProcessImageNameW per
+/// process, so only processes whose image matches `images` (case-insensitive)
+/// pay it; every other entry carries an empty path. Polling callers that only
+/// ever validate a handful of known images stay in the low milliseconds
+/// instead of paying hundreds of cross-process queries per snapshot.
+pub fn process_snapshot_with_paths_matching(
+    images: &[&str],
+) -> io::Result<Vec<(String, u32, PathBuf)>> {
     Ok(snapshot_entries()?
         .into_iter()
-        .map(|(image, pid, _)| (image, pid, executable_path(pid)))
+        .map(|(image, pid, _)| {
+            let path = if images.iter().any(|name| image.eq_ignore_ascii_case(name)) {
+                executable_path(pid)
+            } else {
+                PathBuf::new()
+            };
+            (image, pid, path)
+        })
         .collect())
 }
 

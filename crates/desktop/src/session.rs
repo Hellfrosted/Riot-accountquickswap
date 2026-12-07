@@ -4,7 +4,7 @@ use crate::{
     storage::{contained_path, reject_reparse_point},
     store::{Patchline, Profile, Store, invalid},
 };
-pub use riot_processes::{process_snapshot, process_snapshot_with_paths};
+pub use riot_processes::{process_snapshot, process_snapshot_with_paths_matching};
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
     collections::HashSet,
@@ -430,15 +430,24 @@ fn riot_targets(processes: &[(String, u32, PathBuf)], images: &[&str]) -> Vec<(S
         .collect()
 }
 
+fn riot_snapshot() -> io::Result<Vec<(String, u32, PathBuf)>> {
+    let mut images = PROCESSES.to_vec();
+    images.extend(GAME_PROCESSES);
+    process_snapshot_with_paths_matching(&images)
+}
+
 fn stop_riot() -> io::Result<()> {
-    let processes = process_snapshot_with_paths()?;
+    let processes = riot_snapshot()?;
     if !riot_targets(&processes, GAME_PROCESSES).is_empty() {
         return Err(invalid(
             "Close League of Legends or VALORANT before switching accounts.",
         ));
     }
     // Graceful first (WM_CLOSE via taskkill without /F); survivors are
-    // force-killed by PID in confirm_shutdown.
+    // force-killed by PID in confirm_shutdown. The grace window polls instead
+    // of sleeping blind: a client that exits at once lets the switch proceed
+    // immediately, while one that is still closing keeps the full grace
+    // before any force-kill is considered.
     for (_, pid) in riot_targets(&processes, PROCESSES) {
         let _ = system_command("taskkill.exe")
             .args(["/T", "/PID", &pid.to_string()])
@@ -446,10 +455,19 @@ fn stop_riot() -> io::Result<()> {
             .stderr(Stdio::null())
             .status();
     }
-    thread::sleep(Duration::from_millis(1500));
+    let grace_deadline = Instant::now() + Duration::from_millis(1500);
+    loop {
+        if riot_targets(&riot_snapshot()?, PROCESSES).is_empty() {
+            break;
+        }
+        if Instant::now() >= grace_deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
     confirm_shutdown(
         PROCESSES,
-        process_snapshot_with_paths,
+        || process_snapshot_with_paths_matching(PROCESSES),
         under_riot_games,
         kill_process_trees,
     )
@@ -475,8 +493,8 @@ fn confirm_shutdown(
     validate_path: impl Fn(&Path) -> bool,
     kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
 ) -> io::Result<()> {
-    const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
-    const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+    const CONFIRM_INTERVAL: Duration = Duration::from_millis(25);
+    const RETRY_INTERVAL: Duration = Duration::from_millis(250);
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut clear = false;
     let mut next_kill = Instant::now();
@@ -635,7 +653,7 @@ pub fn vanguard(start: bool) -> io::Result<String> {
         }
         Ok("Vanguard started".into())
     } else {
-        if let Ok(processes) = process_snapshot_with_paths() {
+        if let Ok(processes) = process_snapshot_with_paths_matching(&["vgtray.exe"]) {
             for (_, pid, _) in processes.iter().filter(|(image, _, path)| {
                 image.eq_ignore_ascii_case("vgtray.exe")
                     && path.components().any(|c| {

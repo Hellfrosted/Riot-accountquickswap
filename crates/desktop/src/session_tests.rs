@@ -129,7 +129,10 @@ fn benchmark_switch() -> io::Result<()> {
                 || {
                     confirm_shutdown(
                         &[&fixture_image()],
-                        process_snapshot_with_paths,
+                        || {
+                            let image = fixture_image();
+                            process_snapshot_with_paths_matching(&[&image])
+                        },
                         |_| true,
                         kill_process_trees,
                     )
