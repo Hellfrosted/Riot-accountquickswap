@@ -204,6 +204,8 @@ struct Desktop {
     assets: Option<Assets>,
     wallpapers: HashMap<String, TrackedArtwork>,
     wallpaper_results: Option<mpsc::Receiver<(String, Image)>>,
+    wallpaper_sender: Option<mpsc::Sender<(String, Image)>>,
+    pending_wallpapers: Vec<String>,
     thumbnails: HashMap<&'static str, TrackedArtwork>,
     audio: Audio,
     status: Status,
@@ -279,6 +281,8 @@ impl Desktop {
             assets: None,
             wallpapers: HashMap::new(),
             wallpaper_results: None,
+            wallpaper_sender: None,
+            pending_wallpapers: Vec::new(),
             thumbnails: HashMap::new(),
             audio: Audio::default(),
             status,
@@ -390,25 +394,44 @@ impl Desktop {
     }
 
     fn load_wallpapers(&mut self, startup: bool) {
-        let Some(assets) = &self.assets else { return };
         let Some(store) = &self.store else { return };
         // Drop queued startup results before an edit can replace the same files.
         self.wallpaper_results = None;
+        self.wallpaper_sender = None;
         let mut old = std::mem::take(&mut self.wallpapers);
-        let mut pending = Vec::new();
+        let mut wanted: Vec<String> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for profile in store.profiles() {
             let path = &profile.custom_background_image;
-            if path.is_empty() || !seen.insert(path) {
+            if !path.is_empty() && seen.insert(path.clone()) {
+                wanted.push(path.clone());
+            }
+        }
+        self.wallpapers = wanted
+            .iter()
+            .filter_map(|path| old.remove(path).map(|image| (path.clone(), image)))
+            .collect();
+        if startup {
+            // Decoding every profile's artwork up front costs ~0.7MB and a
+            // decode per profile even for cards far below the fold. Defer:
+            // poll requests paths as their cards scroll into view (cards
+            // show the default art meanwhile, as they already do while a
+            // decode is in flight).
+            self.pending_wallpapers = wanted
+                .into_iter()
+                .filter(|path| !self.wallpapers.contains_key(path))
+                .collect();
+            self.request_visible_wallpapers();
+            return;
+        }
+        self.pending_wallpapers.clear();
+        let Some(assets) = &self.assets else { return };
+        for path in &wanted {
+            if self.wallpapers.contains_key(path) {
                 continue;
             }
-            let image = old
-                .remove(path)
-                .or_else(|| assets.preset_background(path).map(TrackedArtwork::new));
-            if let Some(image) = image {
+            if let Some(image) = assets.preset_background(path).map(TrackedArtwork::new) {
                 self.wallpapers.insert(path.clone(), image);
-            } else if startup && !assets.headless {
-                pending.push(path.clone());
             } else if let Some(image) = Assets::local_background(&assets.cache, store.root(), path)
                 && (!assets.headless || image.wait().is_ok())
             {
@@ -416,26 +439,88 @@ impl Desktop {
                     .insert(path.clone(), TrackedArtwork::new(image));
             }
         }
-        if !pending.is_empty()
-            && let Some(waker) = self.waker.clone()
-        {
-            let (send, receive) = mpsc::channel();
-            self.wallpaper_results = Some(receive);
-            let root = store.root().to_owned();
-            let cache = assets.cache.clone();
-            thread::spawn(move || {
-                for path in pending {
-                    if let Some(image) = Assets::local_background(&cache, &root, &path) {
-                        if send.send((path, image)).is_err() {
-                            return;
-                        }
-                        waker();
-                    }
-                }
-                drop(send);
-                waker();
-            });
+    }
+
+    /// Loads one profile's wallpaper now (preset through the cache, local
+    /// file on a feeder thread), removing it from the deferred set.
+    fn load_wallpaper_path(&mut self, path: &str) {
+        self.pending_wallpapers.retain(|pending| pending != path);
+        if self.wallpapers.contains_key(path) {
+            return;
         }
+        let Some(assets) = &self.assets else { return };
+        let Some(store) = &self.store else { return };
+        if let Some(image) = assets.preset_background(path).map(TrackedArtwork::new) {
+            self.wallpapers.insert(path.to_owned(), image);
+            return;
+        }
+        if assets.headless {
+            if let Some(image) = Assets::local_background(&assets.cache, store.root(), path)
+                && image.wait().is_ok()
+            {
+                self.wallpapers
+                    .insert(path.to_owned(), TrackedArtwork::new(image));
+            }
+            return;
+        }
+        let Some(waker) = self.waker.clone() else {
+            return;
+        };
+        if self.wallpaper_sender.is_none() {
+            let (send, receive) = mpsc::channel();
+            self.wallpaper_sender = Some(send);
+            self.wallpaper_results = Some(receive);
+        }
+        let Some(send) = self.wallpaper_sender.clone() else {
+            return;
+        };
+        let root = store.root().to_owned();
+        let cache = assets.cache.clone();
+        let path = path.to_owned();
+        thread::spawn(move || {
+            if let Some(image) = Assets::local_background(&cache, &root, &path) {
+                let _ = send.send((path, image));
+                waker();
+            }
+        });
+    }
+
+    fn wallpaper_visible(&self, path: &str, window: (f32, f32)) -> bool {
+        // Viewport only: a generous margin would keep every row's decode in
+        // the startup batch on small windows.
+        const MARGIN: f32 = 0.0;
+        self.profiles()
+            .iter()
+            .filter(|profile| profile.custom_background_image == path)
+            .any(|profile| {
+                self.card_bounds.get(&profile.directory_name).is_some_and(
+                    |&[left, top, width, height]| {
+                        left < window.0 + MARGIN
+                            && top < window.1 + MARGIN
+                            && left + width > -MARGIN
+                            && top + height > -MARGIN
+                    },
+                )
+            })
+    }
+
+    fn request_visible_wallpapers(&mut self) -> bool {
+        if self.pending_wallpapers.is_empty() {
+            return false;
+        }
+        let Some(window) = self.dimensions else {
+            return false;
+        };
+        let ready: Vec<String> = self
+            .pending_wallpapers
+            .iter()
+            .filter(|path| self.wallpaper_visible(path, window))
+            .cloned()
+            .collect();
+        for path in &ready {
+            self.load_wallpaper_path(path);
+        }
+        !ready.is_empty()
     }
 
     fn profiles(&self) -> &[Profile] {
@@ -549,6 +634,11 @@ impl Desktop {
         let preview = self.load_preset_preview(&profile.custom_background_image);
         self.editor = Editor::new(existing, profile);
         self.editor.preset_preview = preview;
+        // The editor preview needs this profile's art now, visible or not.
+        let background = self.editor.profile.custom_background_image.clone();
+        if !background.is_empty() {
+            self.load_wallpaper_path(&background);
+        }
         self.thumbnails.clear();
         self.page = Page::Editor;
     }
@@ -749,6 +839,7 @@ impl Desktop {
                 Err(mpsc::TryRecvError::Disconnected) => self.wallpaper_results = None,
             }
         }
+        changed |= self.request_visible_wallpapers();
         for artwork in self
             .thumbnails
             .values_mut()
@@ -1073,6 +1164,8 @@ impl Desktop {
         if self.tray_available && self.config("CloseToTray").as_bool().unwrap_or(false) {
             self.backup_prompt = None;
             self.wallpaper_results = None;
+            self.wallpaper_sender = None;
+            self.pending_wallpapers.clear();
             self.wallpapers.clear();
             self.thumbnails.clear();
             self.editor.preset_preview = None;
