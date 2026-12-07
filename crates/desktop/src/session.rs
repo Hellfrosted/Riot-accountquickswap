@@ -4,7 +4,9 @@ use crate::{
     storage::{contained_path, reject_reparse_point},
     store::{Patchline, Profile, Store, invalid},
 };
-pub use riot_processes::{process_snapshot, process_snapshot_with_paths_matching};
+pub use riot_processes::{
+    process_snapshot, process_snapshot_with_paths_matching, terminate_trees,
+};
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
     collections::HashSet,
@@ -448,12 +450,19 @@ fn stop_riot() -> io::Result<()> {
     // of sleeping blind: a client that exits at once lets the switch proceed
     // immediately, while one that is still closing keeps the full grace
     // before any force-kill is considered.
+    let mut closing = Vec::new();
     for (_, pid) in riot_targets(&processes, PROCESSES) {
-        let _ = system_command("taskkill.exe")
+        if let Ok(child) = system_command("taskkill.exe")
             .args(["/T", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .spawn()
+        {
+            closing.push(child);
+        }
+    }
+    for mut child in closing {
+        let _ = child.wait();
     }
     let grace_deadline = Instant::now() + Duration::from_millis(1500);
     loop {
@@ -474,6 +483,13 @@ fn stop_riot() -> io::Result<()> {
 }
 
 fn kill_process_trees(targets: &[(String, u32)]) -> io::Result<()> {
+    // Direct termination avoids a taskkill process spawn per PID. Access can
+    // still be denied (an elevated client), so keep taskkill as the fallback;
+    // the caller verifies the result with another snapshot either way.
+    let roots: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
+    if terminate_trees(&roots).is_ok() {
+        return Ok(());
+    }
     for (_, pid) in targets {
         // A process can exit between the snapshot and taskkill. The caller
         // verifies the actual result with another snapshot rather than

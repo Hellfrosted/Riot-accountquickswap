@@ -6,13 +6,16 @@ use std::{
     path::PathBuf,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
             TH32CS_SNAPPROCESS,
         },
-        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+        Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            QueryFullProcessImageNameW, TerminateProcess,
+        },
     },
 };
 
@@ -68,7 +71,70 @@ fn executable_path(pid: u32) -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]))
 }
 
-fn snapshot_entries() -> io::Result<Vec<(String, u32, ())>> {
+/// Terminates each root PID and every descendant it has in a fresh snapshot,
+/// children before parents. A root that already exited is success, not an
+/// error. This replaces spawning `taskkill /F /T` per PID (a process creation
+/// plus interpreter startup per target) with direct handle operations;
+/// callers that need a fallback for access-denied targets (e.g. an elevated
+/// client) keep their own.
+pub fn terminate_trees(roots: &[u32]) -> io::Result<()> {
+    let entries = snapshot_entries()?;
+    let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (_, pid, parent) in &entries {
+        children.entry(*parent).or_default().push(*pid);
+    }
+    let mut order = Vec::new();
+    let mut stack: Vec<u32> = roots.to_vec();
+    while let Some(pid) = stack.pop() {
+        if pid == 0 {
+            continue;
+        }
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().copied());
+        }
+        order.push(pid);
+    }
+    let mut failure = None;
+    for pid in order {
+        if let Err(error) = terminate_pid(pid)
+            && failure.is_none()
+        {
+            failure = Some(error);
+        }
+    }
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn terminate_pid(pid: u32) -> io::Result<()> {
+    // SAFETY: PROCESS_TERMINATE is the minimal right for TerminateProcess; the
+    // handle is closed exactly once. A PID that exited between the snapshot
+    // and here fails OpenProcess with ERROR_INVALID_PARAMETER: that is the
+    // desired end state, so it counts as success.
+    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if handle.is_null() {
+        let error = io::Error::last_os_error();
+        return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            Ok(())
+        } else {
+            Err(error)
+        };
+    }
+    // SAFETY: handle is valid and owned; TerminateProcess does not consume it.
+    let terminated = unsafe { TerminateProcess(handle, 1) };
+    let result = if terminated == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    };
+    // SAFETY: handle is closed exactly once.
+    unsafe { CloseHandle(handle) };
+    result
+}
+
+fn snapshot_entries() -> io::Result<Vec<(String, u32, u32)>> {
     // SAFETY: TH32CS_SNAPPROCESS ignores the process ID and returns a new handle.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
@@ -94,7 +160,7 @@ fn snapshot_entries() -> io::Result<Vec<(String, u32, ())>> {
         processes.push((
             String::from_utf16_lossy(&entry.szExeFile[..end]),
             entry.th32ProcessID,
-            (),
+            entry.th32ParentProcessID,
         ));
         // SAFETY: same valid handle and entry as the first call.
         if unsafe { Process32NextW(snapshot, &mut entry) } == 0 {
