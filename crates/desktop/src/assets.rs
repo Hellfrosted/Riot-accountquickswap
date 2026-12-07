@@ -225,11 +225,11 @@ impl Assets {
             default_background: cache.load_scaled(
                 &asset!("backgrounds/profiles_bg/043-20.webp")[..],
                 880.0,
-                1.0,
+                0.75,
             ),
             pattern: cache.load_scaled(
                 &asset!("icons/hextech/hextech-lines-bg.png")[..],
-                512.0,
+                256.0,
                 1.0,
             ),
             logo: cache.load_scaled(&asset!("icon_nobg.png")[..], 36.0, 3.0),
@@ -250,11 +250,11 @@ impl Assets {
         assets
     }
 
-    // Cards and the editor preview draw artwork at card_art_size (<=280pt), so
-    // decode to that box at 2x instead of carrying ~840px per profile.
+    // Cards and the editor preview draw artwork at card_art_size (226pt at
+    // scale 1), so decode to that box at 2x instead of carrying ~840px each.
     pub fn preset_background(&self, location: &str) -> Option<Image> {
         let (_, bytes) = preset_asset(location)?;
-        let image = self.cache.load_scaled(bytes, 280.0, 2.0);
+        let image = self.cache.load_scaled(bytes, 226.0, 2.0);
         self.wait_for_fixture(&image);
         Some(image)
     }
@@ -267,7 +267,7 @@ impl Assets {
         if bytes.len() as u64 > MAX_IMAGE {
             return None;
         }
-        Some(cache.load_scaled(bytes, 280.0, 2.0))
+        Some(cache.load_scaled(bytes, 226.0, 2.0))
     }
 
     pub fn thumbnail(&self, gallery: Gallery, location: &str) -> Option<Image> {
