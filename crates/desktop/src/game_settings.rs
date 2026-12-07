@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     fs,
     io::{self, ErrorKind, Read, Write},
-    ops::Range,
+    ops::{Range, RangeInclusive},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -145,11 +145,15 @@ impl ValueKind {
             Self::TftAudio => return tft_audio(value),
             Self::TftGraphics => return tft_graphics(value),
         };
-        decimal_token(value.as_bytes(), dot)
-            && value
-                .parse::<f64>()
-                .is_ok_and(|number| (min..=max).contains(&number))
+        numeric(value, min..=max, dot)
     }
+}
+
+fn numeric(value: &str, range: RangeInclusive<f64>, dot: bool) -> bool {
+    decimal_token(value.as_bytes(), dot)
+        && value
+            .parse::<f64>()
+            .is_ok_and(|number| range.contains(&number))
 }
 
 // TFT serializes its mixer as an Unreal tuple with two fixed channel lists.
@@ -170,12 +174,7 @@ fn tft_audio(value: &str) -> bool {
                 _ => return None,
             };
             let volume = volume.trim_matches(' ');
-            if seen & bit != 0
-                || !decimal_token(volume.as_bytes(), true)
-                || !volume
-                    .parse::<f64>()
-                    .is_ok_and(|value| (0.0..=1.0).contains(&value))
-            {
+            if seen & bit != 0 || !numeric(volume, 0.0..=1.0, true) {
                 return None;
             }
             seen |= bit;
@@ -217,12 +216,7 @@ fn tft_graphics(value: &str) -> bool {
             "PreferredFrameRateLimit" => ValueKind::Fps.accepts(value),
             "QualitySettingPreset" | "AutomaticGraphicsMode" => ValueKind::Quality.accepts(value),
             "RenderResolutionScale" => ValueKind::Scale.accepts(value),
-            "UIScale" => {
-                decimal_token(value.as_bytes(), true)
-                    && value
-                        .parse::<f64>()
-                        .is_ok_and(|scale| (0.1..=4.0).contains(&scale))
-            }
+            "UIScale" => numeric(value, 0.1..=4.0, true),
             _ => false,
         };
         valid && seen.insert(key)

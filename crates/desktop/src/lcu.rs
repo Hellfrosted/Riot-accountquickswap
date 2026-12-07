@@ -327,12 +327,8 @@ fn rank(value: &Value) -> Option<&str> {
 
 fn settings_payload(league: &Path) -> Option<Value> {
     let path = contained_path(league, "Config/PersistedSettings.json", true).ok()?;
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(MAX_RESPONSE)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    // The helper reads max + 1, so MAX_RESPONSE - 1 caps this at MAX_RESPONSE.
+    let bytes = read_bounded(File::open(path).ok()?, MAX_RESPONSE - 1).ok()?;
     let original: Value = serde_json::from_slice(&bytes).ok()?;
     let mut sections = Map::new();
     for file in original["files"].as_array()? {
@@ -367,8 +363,7 @@ pub fn update_available() -> io::Result<Option<String>> {
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(io::Error::other)?;
-    let mut body = Vec::new();
-    response.take(MAX_RESPONSE).read_to_end(&mut body)?;
+    let body = read_bounded(response, MAX_RESPONSE - 1)?;
     let release: Value = serde_json::from_slice(&body)?;
     let tag = release["tag_name"].as_str().unwrap_or("");
     let version = tag
