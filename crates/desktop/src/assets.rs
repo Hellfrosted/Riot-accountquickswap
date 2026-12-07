@@ -224,7 +224,7 @@ impl Assets {
             default_background: cache.load_scaled(
                 &asset!("backgrounds/profiles_bg/043-20.webp")[..],
                 880.0,
-                0.75,
+                0.5,
             ),
             pattern: cache.load_scaled(
                 &asset!("icons/hextech/hextech-lines-bg.png")[..],
