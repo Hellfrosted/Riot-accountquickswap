@@ -186,7 +186,8 @@ fn run(
         if stopped.load(Ordering::Relaxed) {
             break;
         }
-        let processes = session::process_snapshot().ok();
+        let processes =
+            session::process_snapshot_matching(&["LeagueClient.exe", "LeagueofLegends.exe"]).ok();
         let in_game = processes.as_ref().is_some_and(|table| {
             table
                 .iter()

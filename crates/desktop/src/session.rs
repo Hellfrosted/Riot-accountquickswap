@@ -5,7 +5,8 @@ use crate::{
     store::{Patchline, Profile, Store, invalid},
 };
 pub use riot_processes::{
-    process_snapshot, process_snapshot_with_paths_matching, terminate_trees,
+    authenticode_signer_contains, process_snapshot, process_snapshot_matching,
+    process_snapshot_with_paths_matching, terminate_trees, wait_processes_exited,
 };
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
@@ -202,19 +203,9 @@ impl RiotClient {
 /// domain. A filename check is therefore not authentication: refuse to run
 /// anything that is not a validly Riot-signed executable.
 fn verify_riot_signature(executable: &Path) -> io::Result<()> {
-    let output = system_command(r"WindowsPowerShell\v1.0\powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; \
-             if ($s.Status -ne 'Valid') { exit 1 }; \
-             $s.SignerCertificate.Subject",
-        ])
-        .arg(executable)
-        .output()?;
-    let subject = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !subject.contains("Riot Games") {
+    // Direct WinVerifyTrust instead of spawning PowerShell per launch
+    // (~0.5s). Any doubt (bad chain, revocation, wrong signer) refuses.
+    if !authenticode_signer_contains(executable, "Riot Games") {
         return Err(invalid(
             "RiotClientServices.exe is not signed by Riot Games, so it was not started. \
              Reinstall the Riot Client or set its folder in Settings.",
@@ -465,20 +456,32 @@ fn stop_riot() -> io::Result<()> {
         let _ = child.wait();
     }
     let grace_deadline = Instant::now() + Duration::from_millis(1500);
+    let mut consecutive_clear = 0;
     loop {
         if riot_targets(&riot_snapshot()?, PROCESSES).is_empty() {
-            break;
+            consecutive_clear += 1;
+            if consecutive_clear >= 2 {
+                // Two path-validated clean snapshots: the same evidence the
+                // confirmation below would collect, without re-polling.
+                return Ok(());
+            }
+        } else {
+            consecutive_clear = 0;
         }
         if Instant::now() >= grace_deadline {
             break;
         }
-        thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(10));
     }
     confirm_shutdown(
         PROCESSES,
         || process_snapshot_with_paths_matching(PROCESSES),
         under_riot_games,
         kill_process_trees,
+        |targets, timeout| {
+            let pids: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
+            wait_processes_exited(&pids, timeout)
+        },
     )
 }
 
@@ -508,13 +511,18 @@ fn confirm_shutdown(
     snapshot: impl Fn() -> io::Result<Vec<(String, u32, PathBuf)>>,
     validate_path: impl Fn(&Path) -> bool,
     kill: impl Fn(&[(String, u32)]) -> io::Result<()>,
+    wait_killed: impl Fn(&[(String, u32)], Duration) -> bool,
 ) -> io::Result<()> {
     const CONFIRM_INTERVAL: Duration = Duration::from_millis(25);
-    const FAST_CONFIRM_INTERVAL: Duration = Duration::from_millis(10);
+    const FAST_CONFIRM_INTERVAL: Duration = Duration::from_millis(5);
     const RETRY_INTERVAL: Duration = Duration::from_millis(250);
     let started = Instant::now();
     let deadline = started + Duration::from_secs(6);
     let mut clear = false;
+    // Set when the wait after a kill saw every targeted PID exit: the next
+    // clean snapshot then suffices on its own (the handle wait already
+    // proved those PIDs gone; the snapshot covers a same-image respawn).
+    let mut waited = false;
     let mut next_kill = Instant::now();
     while Instant::now() < deadline {
         let processes = snapshot()?;
@@ -526,15 +534,17 @@ fn confirm_shutdown(
             .map(|(image, pid, _)| (image.clone(), *pid))
             .collect();
         if running.is_empty() {
-            if clear {
+            if clear || waited {
                 return Ok(());
             }
             clear = true;
         } else {
             clear = false;
+            waited = false;
             if Instant::now() >= next_kill {
                 kill(&running)?;
                 next_kill = Instant::now() + RETRY_INTERVAL;
+                waited = wait_killed(&running, RETRY_INTERVAL);
                 continue;
             }
         }
@@ -565,11 +575,9 @@ pub fn system_command(program: &str) -> Command {
 pub fn clean_logs(store: &Store) -> io::Result<String> {
     // Purging while Riot is writing logs invites torn files and half-deleted
     // crash bundles; refuse until the client is closed.
-    if process_snapshot().is_ok_and(|processes| {
-        processes
-            .iter()
-            .any(|(image, _)| image.eq_ignore_ascii_case("RiotClientServices.exe"))
-    }) {
+    if process_snapshot_matching(&["RiotClientServices.exe"])
+        .is_ok_and(|processes| !processes.is_empty())
+    {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "Close the Riot Client before cleaning its logs.",

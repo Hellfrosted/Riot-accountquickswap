@@ -135,6 +135,10 @@ fn benchmark_switch() -> io::Result<()> {
                         },
                         |_| true,
                         kill_process_trees,
+                        |targets, timeout| {
+                            let pids: Vec<u32> = targets.iter().map(|(_, pid)| *pid).collect();
+                            wait_processes_exited(&pids, timeout)
+                        },
                     )
                 }
             };
@@ -178,6 +182,7 @@ fn clean_shutdown_does_not_spawn_taskkill() -> io::Result<()> {
         || Ok(vec![("unrelated.exe".into(), 1, PathBuf::new())]),
         |_| true,
         |_| panic!("nothing to stop"),
+        |_, _| false,
     )
 }
 
@@ -206,6 +211,7 @@ fn shutdown_retries_when_a_process_reappears_between_clean_samples() -> io::Resu
             kills.set(kills.get() + 1);
             Ok(())
         },
+        |_, _| false,
     )?;
     assert_eq!(kills.get(), 2);
     Ok(())
