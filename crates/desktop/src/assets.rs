@@ -274,7 +274,7 @@ impl Assets {
             return None;
         }
         let (_, bytes) = preset_asset(location)?;
-        let image = self.cache.load_scaled(bytes, 224.0, 1.5);
+        let image = self.cache.load_scaled(bytes, 224.0, 1.25);
         self.wait_for_fixture(&image);
         Some(image)
     }
@@ -286,7 +286,7 @@ impl Assets {
     }
 
     pub fn decode_upload(&self, bytes: &[u8]) -> Result<Image, String> {
-        let image = self.cache.load_scaled(bytes, 360.0, 1.5);
+        let image = self.cache.load_scaled(bytes, 226.0, 2.0);
         image.wait().map_err(|error| error.to_string())?;
         Ok(image)
     }

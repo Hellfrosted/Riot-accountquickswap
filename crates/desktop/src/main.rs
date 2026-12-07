@@ -224,6 +224,8 @@ struct Desktop {
     preview: bool,
     _preview_data: Option<tempfile::TempDir>,
     heap_compacted: bool,
+    heap_compacted_late: bool,
+    update_check_started: bool,
 }
 
 impl Desktop {
@@ -301,6 +303,8 @@ impl Desktop {
             preview,
             _preview_data: preview_data,
             heap_compacted: false,
+            heap_compacted_late: false,
+            update_check_started: false,
         }
     }
 
@@ -598,6 +602,8 @@ impl Desktop {
             self.editor.preset_preview = None;
             self.editor.artwork_audition = None;
             self.thumbnails.clear();
+            // Editor visits decode gallery thumbnails; hand the scratch back.
+            riot_processes::compact_process_heap();
         }
         self.page = page;
     }
@@ -888,9 +894,24 @@ impl Desktop {
         if !self.heap_compacted && seconds >= 3.0 {
             // One compaction after startup churn settles (first frames, image
             // decodes): returns free heap segments to the OS so idle private
-            // bytes reflect live data, not launch scratch.
+            // bytes reflect live data, not launch scratch. The update check
+            // also starts here instead of on_ready, keeping its thread and
+            // TLS client build out of the first-frame window.
             self.heap_compacted = true;
             riot_processes::compact_process_heap();
+            if !self.update_check_started {
+                self.update_check_started = true;
+                self.check_updates();
+            }
+        }
+        if !self.heap_compacted_late {
+            tx.wake_at(10.0);
+            if seconds >= 10.0 {
+                // Second compaction once lazy loads and first interactions
+                // have churned through the heap.
+                self.heap_compacted_late = true;
+                riot_processes::compact_process_heap();
+            }
         }
         if let Some(deadline) = self.save_geometry_at {
             if seconds >= deadline {
@@ -1351,7 +1372,6 @@ fn main() -> io::Result<()> {
         }
         handle.update(move |s, _| {
             s.tray_available = available;
-            s.check_updates();
         });
     })
     .run();
