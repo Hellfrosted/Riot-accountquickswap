@@ -1110,9 +1110,40 @@ fn card_artwork_preview_exposes_the_displayed_caption() {
 }
 
 #[cfg(test)]
+fn assert_active_tab(runtime: &rune::Runtime<Desktop>, active: &str, expected_tabs: usize) {
+    use rune::accesskit::{Orientation, Role};
+    let tree = runtime.accessibility_tree();
+    let tabs = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::TabList)
+        .expect("tab list");
+    let panel = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::TabPanel)
+        .expect("tab panel");
+    assert_eq!(tabs.1.children().len(), expected_tabs, "tab count");
+    assert_eq!(tabs.1.orientation(), Some(Orientation::Horizontal));
+    let mut selected = Vec::new();
+    for tab_id in tabs.1.children() {
+        let (_, tab) = tree.nodes.iter().find(|(id, _)| id == tab_id).unwrap();
+        assert_eq!(tab.role(), Role::Tab);
+        assert_eq!(tab.toggled(), None);
+        assert_eq!(tab.is_selected(), Some(tab.author_id() == Some(active)));
+        if tab.author_id() == Some(active) {
+            selected.push(tab.author_id().unwrap());
+            assert_eq!(tab.controls(), &[panel.0]);
+            assert_eq!(panel.1.label(), tab.label());
+        }
+    }
+    assert_eq!(selected, [active], "selected tab");
+}
+
+#[cfg(test)]
 #[test]
 fn settings_announces_active_tab_and_panel_in_every_theme() {
-    use rune::accesskit::{Action, Orientation, Role};
+    use rune::accesskit::Action;
 
     for style in ["league_client", "valorant", "tft", "2xko"] {
         let mut desktop = quiet_preview();
@@ -1122,30 +1153,7 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
         tap_to(&mut runtime, Key::Down, 0.02, "settings-general");
         press_enter(&mut runtime, "settings-general", 0.025);
         for active in ["settings-general", "settings-appearance"] {
-            let tree = runtime.accessibility_tree();
-            let tabs = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == Role::TabList)
-                .expect("Settings tab list");
-            let panel = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == Role::TabPanel)
-                .expect("Settings panel");
-            assert_eq!(tabs.1.orientation(), Some(Orientation::Horizontal));
-            let mut selected = Vec::new();
-            for tab_id in tabs.1.children() {
-                let (_, tab) = tree.nodes.iter().find(|(id, _)| id == tab_id).unwrap();
-                assert_eq!(tab.role(), Role::Tab);
-                assert_eq!(tab.toggled(), None);
-                if tab.is_selected() == Some(true) {
-                    selected.push(tab.author_id().unwrap());
-                    assert_eq!(tab.controls(), &[panel.0]);
-                    assert_eq!(panel.1.label(), tab.label());
-                }
-            }
-            assert_eq!(selected, [active]);
+            assert_active_tab(&runtime, active, ui::SettingsTab::ALL.len());
             if active == "settings-general" {
                 tap_to(&mut runtime, Key::Right, 0.03, "settings-appearance");
             }
@@ -1159,39 +1167,14 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
 #[cfg(test)]
 #[test]
 fn artwork_gallery_announces_active_tab_and_panel() {
-    use rune::accesskit::{Action, Role};
+    use rune::accesskit::Action;
 
     let mut desktop = quiet_preview();
     desktop.edit(None);
     let mut runtime = preview_runtime(desktop);
     runtime.frame(0.0);
     for active in ["league-of-legends", "valorant"] {
-        let tree = runtime.accessibility_tree();
-        let panel = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.role() == Role::TabPanel)
-            .unwrap();
-        let tabs = tree
-            .nodes
-            .iter()
-            .find(|(_, node)| node.role() == Role::TabList)
-            .unwrap();
-        assert_eq!(tabs.1.children().len(), assets::Gallery::ALL.len());
-        let mut selected_count = 0;
-        for tab_id in tabs.1.children() {
-            let (_, tab) = tree.nodes.iter().find(|(id, _)| id == tab_id).unwrap();
-            assert_eq!(tab.role(), Role::Tab);
-            let selected = tab.author_id() == Some(active);
-            assert_eq!(tab.is_selected(), Some(selected));
-            assert_eq!(tab.toggled(), None);
-            if selected {
-                selected_count += 1;
-                assert_eq!(tab.controls(), &[panel.0]);
-                assert_eq!(panel.1.label(), tab.label());
-            }
-        }
-        assert_eq!(selected_count, 1);
+        assert_active_tab(&runtime, active, assets::Gallery::ALL.len());
         if active == "league-of-legends" {
             assert!(runtime.accessibility_action("valorant", Action::Click, None));
             runtime.frame(0.01);

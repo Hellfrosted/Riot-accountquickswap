@@ -15,7 +15,7 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Sync, Self::Data];
+    pub(crate) const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Sync, Self::Data];
 
     /// (key, title message id) in `SettingsTab` declaration order.
     const ROWS: [(Self, &'static str, &'static str); 4] = [
