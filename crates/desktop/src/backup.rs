@@ -1,5 +1,5 @@
 use crate::storage::{contained_path, reject_reparse_point};
-use crate::store::{Store, invalid, read_json};
+use crate::store::{Store, invalid, read_bounded, read_json};
 use aes::{
     Aes256,
     cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
@@ -230,10 +230,7 @@ pub fn import(store: &mut Store, source: &Path, password: &str) -> io::Result<us
             "Stop the running account before restoring a backup.",
         ));
     }
-    let mut container = Vec::new();
-    File::open(source)?
-        .take(MAX_ARCHIVE + 1)
-        .read_to_end(&mut container)?;
+    let container = read_bounded(File::open(source)?, MAX_ARCHIVE)?;
     if container.len() as u64 > MAX_ARCHIVE {
         return Err(invalid("The backup is too large."));
     }

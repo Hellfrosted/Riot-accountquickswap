@@ -634,13 +634,7 @@ fn keyboard_dismisses_the_backup_password_prompt_without_starting_a_backup() {
         ("cancel", Key::Enter, 0.05),
     ] {
         runtime.update(|desktop, _| {
-            desktop.backup_prompt = Some(BackupPrompt {
-                action: BackupAction::Export,
-                path: PathBuf::new(),
-                password: TextEdit::new("").secure(),
-                confirmation: TextEdit::new("").secure(),
-                validation_error: None,
-            });
+            desktop.backup_prompt = Some(BackupPrompt::new(BackupAction::Export, PathBuf::new()));
         });
         runtime.frame(time);
         focus_key(&mut runtime, target, time + 0.01);
@@ -668,13 +662,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
         desktop.settings_tab = ui::SettingsTab::Data;
         desktop.set_config("SelectedLanguage", json!("es_ES"));
         desktop.status = Status::Raw("Previous account status".into());
-        desktop.backup_prompt = Some(BackupPrompt {
-            action,
-            path: PathBuf::new(),
-            password: TextEdit::new("").secure(),
-            confirmation: TextEdit::new("").secure(),
-            validation_error: None,
-        });
+        desktop.backup_prompt = Some(BackupPrompt::new(action, PathBuf::new()));
         let mut runtime = keyboard_preview(desktop, Some(button));
         press_enter(&mut runtime, button, 0.02);
         runtime.update(|desktop, _| {

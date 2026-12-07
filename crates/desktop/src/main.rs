@@ -140,6 +140,18 @@ struct BackupPrompt {
     validation_error: Option<&'static str>,
 }
 
+impl BackupPrompt {
+    fn new(action: BackupAction, path: PathBuf) -> Self {
+        Self {
+            action,
+            path,
+            password: TextEdit::new("").secure(),
+            confirmation: TextEdit::new("").secure(),
+            validation_error: None,
+        }
+    }
+}
+
 impl Drop for BackupPrompt {
     fn drop(&mut self) {
         self.password.text.zeroize();
@@ -855,13 +867,7 @@ impl Desktop {
             self.error(error);
             return;
         }
-        self.backup_prompt = Some(BackupPrompt {
-            action,
-            path,
-            password: TextEdit::new("").secure(),
-            confirmation: TextEdit::new("").secure(),
-            validation_error: None,
-        });
+        self.backup_prompt = Some(BackupPrompt::new(action, path));
     }
 
     fn confirm_backup(&mut self) {

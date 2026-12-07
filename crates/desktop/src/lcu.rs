@@ -1,7 +1,7 @@
 use crate::storage::contained_path;
 use crate::{
     preferences, session,
-    store::{Patchline, Store},
+    store::{Patchline, Store, read_bounded},
 };
 use reqwest::{Method, blocking::Client, redirect::Policy};
 use rune::Waker;
@@ -153,11 +153,7 @@ impl Lockfile {
             request = request.json(body);
         }
         let response = request.send().ok()?.error_for_status().ok()?;
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_RESPONSE + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        let bytes = read_bounded(response, MAX_RESPONSE).ok()?;
         if bytes.len() as u64 > MAX_RESPONSE {
             return None;
         }

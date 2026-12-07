@@ -849,15 +849,22 @@ fn current_user_sid() -> Option<String> {
 #[cfg(test)]
 fn harden_data_acl(_root: &Path) {}
 
+/// Reads at most `max + 1` bytes so callers can reject oversize input by length
+/// without ever loading an unbounded file into memory.
+pub(crate) fn read_bounded(source: impl io::Read, max: u64) -> io::Result<Vec<u8>> {
+    use io::Read as _;
+    let mut bytes = Vec::new();
+    source.take(max + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
-    use std::io::Read as _;
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let mut bytes = Vec::new();
-    file.take(MAX_JSON + 1).read_to_end(&mut bytes)?;
+    let bytes = read_bounded(file, MAX_JSON)?;
     if bytes.len() as u64 > MAX_JSON {
         return Err(invalid("A Riot Switcher data file is too large."));
     }

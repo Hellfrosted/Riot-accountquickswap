@@ -1,13 +1,7 @@
 use rune::{Image, ImageCache, Waker};
-use std::{
-    borrow::Cow,
-    fs,
-    io::{self, Read},
-    path::Path,
-    sync::Arc,
-};
+use std::{borrow::Cow, fs, io, path::Path, sync::Arc};
 
-use crate::store::Store;
+use crate::store::{Store, read_bounded};
 
 macro_rules! asset {
     ($name:expr) => {
@@ -30,6 +24,8 @@ pub const fn checked<const N: usize>(bytes: &'static [u8; N]) -> &'static [u8; N
     }
     bytes
 }
+
+const MAX_IMAGE: u64 = 16 * 1024 * 1024;
 
 pub const FONTS: &[&[u8]] = &[
     asset!("fonts/BeaufortforLoL-Bold.otf"),
@@ -313,11 +309,7 @@ pub(crate) fn read_artwork(path: &Path) -> io::Result<(Vec<u8>, String)> {
             "Choose a PNG, JPEG, WebP or SVG image.",
         ));
     }
-    const MAX_IMAGE: u64 = 16 * 1024 * 1024;
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_IMAGE + 1)
-        .read_to_end(&mut bytes)?;
+    let bytes = read_bounded(fs::File::open(path)?, MAX_IMAGE)?;
     if bytes.len() as u64 > MAX_IMAGE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -388,13 +380,7 @@ impl Assets {
         let path = Store::local_background_at(root, location).ok()??;
         // Same bound as uploads: a restored backup must not be able to make
         // the accounts screen read an unbounded file into memory.
-        const MAX_IMAGE: u64 = 16 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        fs::File::open(path)
-            .ok()?
-            .take(MAX_IMAGE + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        let bytes = read_bounded(fs::File::open(path).ok()?, MAX_IMAGE).ok()?;
         if bytes.len() as u64 > MAX_IMAGE {
             return None;
         }
