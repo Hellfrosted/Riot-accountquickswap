@@ -239,8 +239,6 @@ struct Snapshot {
     target: Target,
     values: BTreeMap<String, String>,
     #[serde(default)]
-    source_directory: String,
-    #[serde(default)]
     captured_at_unix: u64,
 }
 
@@ -330,7 +328,6 @@ fn capture_text(target: Target, ini: &str) -> Snapshot {
     Snapshot {
         target,
         values,
-        source_directory: String::new(),
         captured_at_unix: 0,
     }
 }
@@ -413,9 +410,6 @@ pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()
             continue;
         };
         let mut snapshot = capture_text(target, &ini);
-        snapshot
-            .source_directory
-            .clone_from(&previous.directory_name);
         snapshot.captured_at_unix = now_unix();
         if !snapshot.values.is_empty() {
             write_json(&target.snapshot(store, previous)?, &snapshot)?;

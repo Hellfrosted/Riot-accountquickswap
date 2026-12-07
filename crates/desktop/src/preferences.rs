@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const SHARED_LEAGUE_FILES: [(&str, bool); 3] = [
@@ -224,8 +223,6 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
     }
     if matches!(role, LeagueRole::Source) {
         let master = contained_path(store.root(), SHARED_DIR, false)?;
-        let metadata = read_json::<Value>(&contained_path(&master, "metadata.json", false)?)?
-            .unwrap_or_default();
         let staging = tempfile::tempdir_in(store.root())?;
         apply_changes(&mut stage_league(
             &config,
@@ -233,19 +230,12 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
             &SHARED_LEAGUE_FILES,
         )?)?;
         let mut hashes = serde_json::Map::new();
-        let mut sizes = serde_json::Map::new();
-        let mut files = Vec::new();
         for (name, directory) in SHARED_LEAGUE_FILES {
             let path = contained_path(staging.path(), name, false)?;
-            if !exists_as(&path, directory)? {
+            if !exists_as(&path, directory)? || directory {
                 continue;
             }
-            files.push(name);
-            if !directory {
-                let bytes = fs::read(path)?;
-                hashes.insert(name.into(), json!(hex_sha256(&bytes)));
-                sizes.insert(name.into(), json!(bytes.len()));
-            }
+            hashes.insert(name.into(), json!(hex_sha256(&fs::read(path)?)));
         }
         write_json(
             &staging.path().join("metadata.json"),
@@ -253,10 +243,7 @@ pub fn capture_league(store: &Store, league: &Path, profile: &Profile) -> io::Re
                 "schema_version": 2,
                 "patchline": if crate::store::Patchline::resolve(profile, store.app().use_pbe).is_pbe() { "pbe" } else { "live" },
                 "source_directory": profile.directory_name,
-                "source_display_name": profile.profile_name,
-                "captured_at_unix": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
-                "generation": metadata["generation"].as_u64().unwrap_or(0).saturating_add(1),
-                "files_present": files, "file_hashes": hashes, "file_sizes": sizes,
+                "file_hashes": hashes,
             }),
         )?;
         if let Some(change) = FileChange::stage(staging.path(), master, true, true)? {
