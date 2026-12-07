@@ -790,9 +790,6 @@ impl Desktop {
             // bytes reflect live data, not launch scratch.
             self.heap_compacted = true;
             riot_processes::compact_process_heap();
-            if self.config("AppAudioEnabled").as_bool().unwrap_or(true) {
-                self.audio.prewarm();
-            }
         }
         if let Some(deadline) = self.save_geometry_at {
             if seconds >= deadline {

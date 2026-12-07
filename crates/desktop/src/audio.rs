@@ -112,12 +112,6 @@ impl Audio {
                 });
         }
     }
-
-    /// Opens the output device ahead of the first cue so the first hover or
-    /// click does not pay device startup on the interaction path.
-    pub fn prewarm(&mut self) {
-        self.ensure_sink();
-    }
 }
 
 #[cfg(test)]
