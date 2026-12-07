@@ -24,6 +24,35 @@ fn keyboard_preview(desktop: Desktop, focus: Option<&str>) -> rune::Runtime<Desk
     runtime
 }
 #[cfg(test)]
+fn show_settings(desktop: &mut Desktop, tab: ui::SettingsTab) {
+    desktop.show(Page::Settings);
+    desktop.settings_tab = tab;
+}
+
+#[cfg(test)]
+fn settings_desktop(tab: ui::SettingsTab) -> Desktop {
+    let mut desktop = quiet_preview();
+    show_settings(&mut desktop, tab);
+    desktop
+}
+
+#[cfg(test)]
+fn editor_desktop() -> Desktop {
+    let mut desktop = quiet_preview();
+    desktop.setup(Arc::new(|| {}));
+    desktop.edit(None);
+    desktop
+}
+
+#[cfg(test)]
+fn resolve_dialog(runtime: &mut rune::Runtime<Desktop>, choice: Option<PathBuf>, time: f64) {
+    assert!(runtime.file_dialog().is_some());
+    runtime.resolve_file_dialog(choice).unwrap();
+    runtime.frame(time);
+    assert!(runtime.file_dialog().is_none());
+}
+
+#[cfg(test)]
 fn freeze_config_mtime(desktop: &Desktop) -> PathBuf {
     let path = desktop
         .store
@@ -145,10 +174,8 @@ fn new_accounts_start_live_even_with_legacy_pbe_enabled() {
 #[cfg(test)]
 #[test]
 fn gallery_image_completion_only_refreshes_the_view_if_artwork_can_be_drawn() {
-    let mut desktop = quiet_preview();
-    desktop.setup(Arc::new(|| {}));
+    let mut desktop = editor_desktop();
     desktop.wallpapers.clear();
-    desktop.edit(None);
     let cache = &desktop.assets.as_ref().unwrap().cache;
     let damaged = cache.load(b"not an image".as_slice());
     assert!(damaged.wait().is_err());
@@ -271,11 +298,9 @@ fn gallery_requests_visible_and_keyboard_focused_thumbnails() {
 #[cfg(test)]
 #[test]
 fn hiding_the_editor_releases_preset_artwork_until_reopened() {
-    let mut desktop = quiet_preview();
+    let mut desktop = editor_desktop();
     desktop.set_config("CloseToTray", json!(true));
     desktop.tray_available = true;
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
     let path = "preset/valorant-astra.webp";
     assert!(desktop.select_background(path));
     assert!(desktop.editor.preset_preview.is_some());
@@ -298,11 +323,9 @@ fn hiding_the_editor_releases_preset_artwork_until_reopened() {
 #[cfg(test)]
 #[test]
 fn pending_upload_survives_the_tray_and_saves_original_bytes() {
-    let mut desktop = quiet_preview();
+    let mut desktop = editor_desktop();
     desktop.set_config("CloseToTray", json!(true));
     desktop.tray_available = true;
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
     let preset = "preset/valorant-breach.webp";
     assert!(desktop.select_background(preset));
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -331,9 +354,7 @@ fn pending_upload_survives_the_tray_and_saves_original_bytes() {
 fn built_in_artwork_survives_tab_changes_and_reopens_in_its_gallery() {
     use assets::Gallery;
 
-    let mut desktop = quiet_preview();
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
+    let mut desktop = editor_desktop();
     assert!(desktop.show_gallery(Gallery::TwoXko));
     let path = "preset/2xko-ahri.webp";
     assert!(
@@ -457,12 +478,10 @@ fn keyboard_navigation_saves_artwork_on_the_existing_account() {
 #[cfg(test)]
 #[test]
 fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
-    let mut desktop = quiet_preview();
+    let mut desktop = settings_desktop(ui::SettingsTab::Appearance);
     desktop.set_config("TextScale", json!(1.25));
     let path = freeze_config_mtime(&desktop);
     let before = config_mtime(&path);
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Appearance;
     let mut runtime = keyboard_preview(desktop, Some("TextScale"));
     for (id, scale, time) in [("125", 1.25, 0.02), ("150", 1.5, 0.04)] {
         press_enter(&mut runtime, "TextScale", time);
@@ -480,13 +499,11 @@ fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
 #[cfg(test)]
 #[test]
 fn settings_color_mode_menu_opens_with_enter_without_changing_selection() {
-    let mut desktop = quiet_preview();
+    let mut desktop = settings_desktop(ui::SettingsTab::Appearance);
     desktop.set_config("UIStyle", json!("tft"));
     desktop.set_config("ThemeMode", json!("dark"));
     let path = freeze_config_mtime(&desktop);
     let original = config_mtime(&path);
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Appearance;
     let mut runtime = keyboard_preview(desktop, Some("ThemeMode"));
     press_enter(&mut runtime, "ThemeMode", 0.02);
     assert!(
@@ -556,13 +573,11 @@ fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
 fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
     use crate::preferences::RIOT_SOURCE;
 
-    let mut desktop = quiet_preview();
+    let mut desktop = settings_desktop(ui::SettingsTab::Sync);
     let source = desktop.profiles()[0].directory_name.clone();
     desktop.set_config(RIOT_SOURCE, json!(source));
     let path = freeze_config_mtime(&desktop);
     let before = config_mtime(&path);
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Sync;
     let mut runtime = keyboard_preview(desktop, Some(RIOT_SOURCE));
     let selected = format!("profile:{source}");
     for (id, expected, time) in [
@@ -596,8 +611,7 @@ fn league_source_picker_can_replace_and_clear_a_legacy_name() {
         directory
     );
 
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Sync;
+    show_settings(&mut desktop, ui::SettingsTab::Sync);
     let mut runtime = keyboard_preview(desktop, Some(LEAGUE_SOURCE));
     let selected = format!("profile:{directory}");
     for (id, expected, time) in [
@@ -625,9 +639,7 @@ fn league_source_picker_can_replace_and_clear_a_legacy_name() {
 #[cfg(test)]
 #[test]
 fn keyboard_dismisses_the_backup_password_prompt_without_starting_a_backup() {
-    let mut desktop = quiet_preview();
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Data;
+    let desktop = settings_desktop(ui::SettingsTab::Data);
     let mut runtime = keyboard_preview(desktop, Some("export-backup"));
     for (target, key, time) in [
         ("password", Key::Escape, 0.02),
@@ -657,9 +669,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
         (BackupAction::Export, "export"),
         (BackupAction::Restore, "restore"),
     ] {
-        let mut desktop = quiet_preview();
-        desktop.page = Page::Settings;
-        desktop.settings_tab = ui::SettingsTab::Data;
+        let mut desktop = settings_desktop(ui::SettingsTab::Data);
         desktop.set_config("SelectedLanguage", json!("es_ES"));
         desktop.status = Status::Raw("Previous account status".into());
         desktop.backup_prompt = Some(BackupPrompt::new(action, PathBuf::new()));
@@ -720,9 +730,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
 fn keyboard_can_open_and_cancel_both_backup_pickers() {
     use rune::FileDialogKind;
 
-    let mut desktop = quiet_preview();
-    desktop.page = Page::Settings;
-    desktop.settings_tab = ui::SettingsTab::Data;
+    let desktop = settings_desktop(ui::SettingsTab::Data);
     let mut runtime = keyboard_preview(desktop, None);
     for (key, expected, time) in [
         ("export-backup", FileDialogKind::Save, 0.01),
@@ -750,10 +758,7 @@ fn keyboard_can_open_and_cancel_the_riot_client_folder_picker() {
     let original = desktop.config("RiotClientLocation").clone();
     let mut runtime = keyboard_preview(desktop, Some("select-riot-client"));
     press_enter(&mut runtime, "select-riot-client", 0.02);
-    assert!(runtime.file_dialog().is_some());
-    runtime.resolve_file_dialog(None).unwrap();
-    runtime.frame(0.03);
-    assert!(runtime.file_dialog().is_none());
+    resolve_dialog(&mut runtime, None, 0.03);
     assert_eq!(runtime.presented_focus_key(), Some("select-riot-client"));
     runtime.update(|desktop, _| assert_eq!(desktop.config("RiotClientLocation"), original));
 }
@@ -825,11 +830,9 @@ fn settings_switch_toggles_with_enter_and_keeps_focus() {
 fn settings_keyboard_can_select_an_accent_color() {
     use rune::accesskit::{Role, Toggled};
 
-    let mut desktop = quiet_preview();
+    let mut desktop = settings_desktop(ui::SettingsTab::Appearance);
     desktop.set_config("UIStyle", json!("clean"));
     desktop.set_config("AccentColor", json!("unknown-accent"));
-    desktop.show(Page::Settings);
-    desktop.settings_tab = ui::SettingsTab::Appearance;
     let mut runtime = keyboard_preview(desktop, None);
     let tree = runtime.accessibility_tree();
     let (_, white) = tree
@@ -885,9 +888,7 @@ fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
 #[cfg(test)]
 #[test]
 fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
-    let mut desktop = quiet_preview();
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
+    let mut desktop = editor_desktop();
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
     desktop.upload_background(&source).unwrap();
@@ -900,10 +901,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
 
     let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     press(&mut runtime, Key::Enter, 0.02);
-    assert!(runtime.file_dialog().is_some());
-    runtime.resolve_file_dialog(Some(corrupt)).unwrap();
-    runtime.frame(0.03);
-    assert!(runtime.file_dialog().is_none());
+    resolve_dialog(&mut runtime, Some(corrupt), 0.03);
     assert_eq!(runtime.presented_focus_key(), Some("upload-background"));
     runtime.update(|desktop, _| {
         assert!(matches!(&desktop.status, Status::Raw(message) if !message.is_empty()));
@@ -915,9 +913,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
     let replacement = source.with_file_name("valorant-breach.webp");
     let replacement_bytes = fs::read(&replacement).unwrap();
     press(&mut runtime, Key::Enter, 0.04);
-    assert!(runtime.file_dialog().is_some());
-    runtime.resolve_file_dialog(Some(replacement)).unwrap();
-    runtime.frame(0.05);
+    resolve_dialog(&mut runtime, Some(replacement), 0.05);
     assert_eq!(runtime.presented_focus_key(), Some("upload-background"));
     runtime.update(|desktop, _| {
         let upload = desktop.editor.upload.as_ref().unwrap();
@@ -932,9 +928,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
 fn reselecting_the_original_preset_replaces_a_pending_upload() {
     use assets::Gallery;
 
-    let mut desktop = quiet_preview();
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
+    let mut desktop = editor_desktop();
     let preset = Gallery::League.presets().next().unwrap();
     desktop.select_background(preset);
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -942,11 +936,8 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
     let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     for (time, choice) in [(0.02, None), (0.04, Some(fixture))] {
         press_enter(&mut runtime, "upload-background", time);
-        assert!(runtime.file_dialog().is_some());
         let picked = choice.is_some();
-        runtime.resolve_file_dialog(choice).unwrap();
-        runtime.frame(time + 0.01);
-        assert!(runtime.file_dialog().is_none());
+        resolve_dialog(&mut runtime, choice, time + 0.01);
         runtime.update(|desktop, _| {
             assert_eq!(desktop.editor.upload.is_some(), picked);
             assert_eq!(desktop.editor.preset_preview.is_some(), !picked);
@@ -1013,9 +1004,7 @@ fn artwork_arrows_follow_rows_including_a_partial_last_row() {
 #[cfg(test)]
 #[test]
 fn card_artwork_preview_falls_back_when_a_saved_upload_cannot_decode() {
-    let mut desktop = quiet_preview();
-    desktop.setup(Arc::new(|| {}));
-    desktop.edit(None);
+    let mut desktop = editor_desktop();
     let stored = "backgrounds/damaged.webp";
     desktop.select_background(stored);
     let cache = &desktop.assets.as_ref().unwrap().cache;
