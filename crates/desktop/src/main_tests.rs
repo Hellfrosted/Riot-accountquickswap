@@ -23,6 +23,97 @@ fn keyboard_preview(desktop: Desktop, focus: Option<&str>) -> rune::Runtime<Desk
     }
     runtime
 }
+#[cfg(test)]
+fn freeze_config_mtime(desktop: &Desktop) -> PathBuf {
+    let path = desktop
+        .store
+        .as_ref()
+        .unwrap()
+        .root()
+        .join("data/configs.json");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    path
+}
+
+#[cfg(test)]
+fn config_mtime(path: &Path) -> std::time::SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[cfg(test)]
+fn press(runtime: &mut rune::Runtime<Desktop>, key: Key, time: f64) {
+    runtime.key(KeyEvent::from(key));
+    runtime.frame(time);
+}
+
+#[cfg(test)]
+fn press_enter(runtime: &mut rune::Runtime<Desktop>, focus: &str, time: f64) {
+    assert_eq!(runtime.presented_focus_key(), Some(focus));
+    press(runtime, Key::Enter, time);
+}
+
+#[cfg(test)]
+fn press_key(runtime: &mut rune::Runtime<Desktop>, key: Key, time: f64, focus: &str) {
+    assert_eq!(runtime.presented_focus_key(), Some(focus));
+    press(runtime, key, time);
+}
+
+#[cfg(test)]
+fn tap_to(runtime: &mut rune::Runtime<Desktop>, key: Key, time: f64, focus: &str) {
+    press(runtime, key, time);
+    assert_eq!(runtime.presented_focus_key(), Some(focus));
+}
+
+#[cfg(test)]
+fn focus_key(runtime: &mut rune::Runtime<Desktop>, target: &str, time: f64) {
+    runtime.update(|_, tx| tx.focus(target, true));
+    runtime.frame(time);
+    assert_eq!(runtime.presented_focus_key(), Some(target));
+}
+
+#[cfg(test)]
+fn assert_radio_group(
+    runtime: &rune::Runtime<Desktop>,
+    label: &str,
+    selected: &str,
+    expected: &[&str],
+) {
+    use rune::accesskit::{Role, Toggled};
+    let tree = runtime.accessibility_tree();
+    let (_, group) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::RadioGroup && node.label() == Some(label))
+        .unwrap_or_else(|| panic!("{label} radio group"));
+    assert_eq!(
+        group.children().len(),
+        expected.len(),
+        "{label} option count"
+    );
+    for (id, expected_id) in group.children().iter().zip(expected) {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(node_id, _)| node_id == id)
+            .unwrap();
+        assert_eq!(node.role(), Role::RadioButton, "{label}/{expected_id} role");
+        assert_eq!(node.author_id(), Some(*expected_id), "{label} option order");
+        assert_eq!(
+            node.toggled(),
+            Some(if *expected_id == selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            }),
+            "{label}/{expected_id} toggled"
+        );
+    }
+}
 
 #[cfg(test)]
 #[test]
@@ -169,8 +260,7 @@ fn gallery_requests_visible_and_keyboard_focused_thumbnails() {
         tx.focus(first_agent, true);
     });
     runtime.frame(0.05);
-    runtime.key(KeyEvent::from(Key::End));
-    runtime.frame(0.06);
+    press(&mut runtime, Key::End, 0.06);
     runtime.frame(0.07);
     assert_eq!(runtime.presented_focus_key(), Some(last_artwork));
     runtime.update(|desktop, _| {
@@ -297,11 +387,8 @@ fn shell_navigation_responds_to_enter_in_the_rail() {
             ("add-account", Page::Editor, 0.03),
             ("accounts", Page::Accounts, 0.05),
         ] {
-            runtime.update(|_, tx| tx.focus(key, true));
-            runtime.frame(time);
-            assert_eq!(runtime.presented_focus_key(), Some(key));
-            runtime.key(KeyEvent::from(Key::Enter));
-            runtime.frame(time + 0.01);
+            focus_key(&mut runtime, key, time);
+            press_enter(&mut runtime, key, time + 0.01);
             runtime.update(|desktop, _| assert!(desktop.page == page, "{style}: {key}"));
             if page == Page::Editor {
                 assert_eq!(runtime.presented_focus_key(), Some("account-name"));
@@ -372,31 +459,21 @@ fn keyboard_navigation_saves_artwork_on_the_existing_account() {
 fn reselecting_the_saved_text_size_does_not_rewrite_settings() {
     let mut desktop = quiet_preview();
     desktop.set_config("TextScale", json!(1.25));
-    let path = desktop
-        .store
-        .as_ref()
-        .unwrap()
-        .root()
-        .join("data/configs.json");
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
-    let modified = || fs::metadata(&path).unwrap().modified().unwrap();
-    let before = modified();
+    let path = freeze_config_mtime(&desktop);
+    let before = config_mtime(&path);
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Appearance;
     let mut runtime = keyboard_preview(desktop, Some("TextScale"));
     for (id, scale, time) in [("125", 1.25, 0.02), ("150", 1.5, 0.04)] {
-        assert_eq!(runtime.presented_focus_key(), Some("TextScale"));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time);
+        press_enter(&mut runtime, "TextScale", time);
         runtime.resolve_popup(Some(id)).unwrap();
         runtime.frame(time + 0.01);
         runtime.update(|desktop, _| assert_eq!(desktop.config("TextScale"), json!(scale)));
-        assert_eq!(modified() == before, id == "125", "persistence for {id}%");
+        assert_eq!(
+            config_mtime(&path) == before,
+            id == "125",
+            "persistence for {id}%"
+        );
     }
 }
 
@@ -406,26 +483,12 @@ fn settings_color_mode_menu_opens_with_enter_without_changing_selection() {
     let mut desktop = quiet_preview();
     desktop.set_config("UIStyle", json!("tft"));
     desktop.set_config("ThemeMode", json!("dark"));
-    let config_path = desktop
-        .store
-        .as_ref()
-        .unwrap()
-        .root()
-        .join("data/configs.json");
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&config_path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
-    let last_write = || fs::metadata(&config_path).unwrap().modified().unwrap();
-    let original = last_write();
+    let path = freeze_config_mtime(&desktop);
+    let original = config_mtime(&path);
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Appearance;
     let mut runtime = keyboard_preview(desktop, Some("ThemeMode"));
-    assert_eq!(runtime.presented_focus_key(), Some("ThemeMode"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
+    press_enter(&mut runtime, "ThemeMode", 0.02);
     assert!(
         runtime.popup_menu().is_some(),
         "Enter did not open the picker"
@@ -433,22 +496,22 @@ fn settings_color_mode_menu_opens_with_enter_without_changing_selection() {
     runtime.resolve_popup(None).unwrap();
     runtime.update(|desktop, _| assert_eq!(desktop.config("ThemeMode"), json!("dark")));
     runtime.frame(0.03);
-    assert_eq!(runtime.presented_focus_key(), Some("ThemeMode"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.04);
+    press_enter(&mut runtime, "ThemeMode", 0.04);
     runtime.resolve_popup(Some("dark")).unwrap();
     runtime.frame(0.05);
     assert_eq!(
-        last_write(),
+        config_mtime(&path),
         original,
         "already-saved color mode was written"
     );
-    assert_eq!(runtime.presented_focus_key(), Some("ThemeMode"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.06);
+    press_enter(&mut runtime, "ThemeMode", 0.06);
     runtime.resolve_popup(Some("light")).unwrap();
     runtime.update(|desktop, _| assert_eq!(desktop.config("ThemeMode"), json!("light")));
-    assert_ne!(last_write(), original, "new color mode was not written");
+    assert_ne!(
+        config_mtime(&path),
+        original,
+        "new color mode was not written"
+    );
 }
 
 #[cfg(test)]
@@ -480,14 +543,10 @@ fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
         });
         runtime.window_focus(true);
         runtime.frame(0.01);
-        assert_eq!(runtime.presented_focus_key(), Some(key));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(0.02);
+        press_enter(&mut runtime, key, 0.02);
         runtime.update(|desktop, _| assert_eq!(desktop.editor.profile.use_pbe, Some(default_pbe)));
         runtime.frame(0.03);
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(0.04);
-        assert_eq!(runtime.presented_focus_key(), Some(key));
+        tap_to(&mut runtime, Key::Enter, 0.04, key);
         runtime.update(|desktop, _| assert_eq!(desktop.editor.profile.use_pbe, Some(default_pbe)));
     }
 }
@@ -500,20 +559,8 @@ fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
     let mut desktop = quiet_preview();
     let source = desktop.profiles()[0].directory_name.clone();
     desktop.set_config(RIOT_SOURCE, json!(source));
-    let path = desktop
-        .store
-        .as_ref()
-        .unwrap()
-        .root()
-        .join("data/configs.json");
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
-    let modified = || fs::metadata(&path).unwrap().modified().unwrap();
-    let before = modified();
+    let path = freeze_config_mtime(&desktop);
+    let before = config_mtime(&path);
     desktop.page = Page::Settings;
     desktop.settings_tab = ui::SettingsTab::Sync;
     let mut runtime = keyboard_preview(desktop, Some(RIOT_SOURCE));
@@ -522,14 +569,12 @@ fn reselecting_a_shared_settings_source_does_not_rewrite_settings() {
         (selected.as_str(), source.as_str(), 0.02),
         ("none", "", 0.04),
     ] {
-        assert_eq!(runtime.presented_focus_key(), Some(RIOT_SOURCE));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time);
+        press_enter(&mut runtime, RIOT_SOURCE, time);
         runtime.resolve_popup(Some(id)).unwrap();
         runtime.frame(time + 0.01);
         runtime
             .update(|desktop, _| assert_eq!(desktop.config(RIOT_SOURCE).as_str(), Some(expected)));
-        assert_eq!(modified() == before, id == selected);
+        assert_eq!(config_mtime(&path) == before, id == selected);
     }
 }
 
@@ -559,9 +604,7 @@ fn league_source_picker_can_replace_and_clear_a_legacy_name() {
         (selected.as_str(), directory.as_str(), 0.02),
         ("none", "", 0.04),
     ] {
-        assert_eq!(runtime.presented_focus_key(), Some(LEAGUE_SOURCE));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time);
+        press_enter(&mut runtime, LEAGUE_SOURCE, time);
         runtime.resolve_popup(Some(id)).unwrap();
         runtime.frame(time + 0.01);
         runtime.update(|desktop, _| {
@@ -600,11 +643,8 @@ fn keyboard_dismisses_the_backup_password_prompt_without_starting_a_backup() {
             });
         });
         runtime.frame(time);
-        runtime.update(|_, tx| tx.focus(target, true));
-        runtime.frame(time + 0.01);
-        assert_eq!(runtime.presented_focus_key(), Some(target));
-        runtime.key(KeyEvent::from(key));
-        runtime.frame(time + 0.02);
+        focus_key(&mut runtime, target, time + 0.01);
+        press_key(&mut runtime, key, time + 0.02, target);
         runtime.update(|desktop, _| {
             assert!(
                 desktop.backup_prompt.is_none(),
@@ -636,9 +676,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
             validation_error: None,
         });
         let mut runtime = keyboard_preview(desktop, Some(button));
-        assert_eq!(runtime.presented_focus_key(), Some(button));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(0.02);
+        press_enter(&mut runtime, button, 0.02);
         runtime.update(|desktop, _| {
             assert!(
                 matches!(&desktop.status, Status::Raw(message) if message == "Previous account status"),
@@ -681,9 +719,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
                 "description for {field}"
             );
         }
-        assert_eq!(runtime.presented_focus_key(), Some(button));
-        runtime.key(KeyEvent::from(Key::Escape));
-        runtime.frame(0.03);
+        press_key(&mut runtime, Key::Escape, 0.03, button);
         runtime.update(|desktop, _| {
             assert!(desktop.backup_prompt.is_none());
             assert!(matches!(&desktop.status, Status::Raw(message) if message == "Previous account status"));
@@ -704,11 +740,8 @@ fn keyboard_can_open_and_cancel_both_backup_pickers() {
         ("export-backup", FileDialogKind::Save, 0.01),
         ("import-backup", FileDialogKind::Open, 0.04),
     ] {
-        runtime.update(|_, tx| tx.focus(key, true));
-        runtime.frame(time);
-        assert_eq!(runtime.presented_focus_key(), Some(key));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time + 0.01);
+        focus_key(&mut runtime, key, time);
+        press_enter(&mut runtime, key, time + 0.01);
         assert_eq!(runtime.file_dialog().map(|(kind, _)| kind), Some(expected));
         runtime.resolve_file_dialog(None).unwrap();
         runtime.frame(time + 0.02);
@@ -728,9 +761,7 @@ fn keyboard_can_open_and_cancel_the_riot_client_folder_picker() {
     desktop.page = Page::Settings;
     let original = desktop.config("RiotClientLocation").clone();
     let mut runtime = keyboard_preview(desktop, Some("select-riot-client"));
-    assert_eq!(runtime.presented_focus_key(), Some("select-riot-client"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
+    press_enter(&mut runtime, "select-riot-client", 0.02);
     assert!(runtime.file_dialog().is_some());
     runtime.resolve_file_dialog(None).unwrap();
     runtime.frame(0.03);
@@ -744,103 +775,47 @@ fn keyboard_can_open_and_cancel_the_riot_client_folder_picker() {
 fn keyboard_channel_choices_keep_profile_and_settings_independent() {
     let mut desktop = quiet_preview();
     desktop.set_config("UsePbe", json!(false));
-    let config_path = desktop
-        .store
-        .as_ref()
-        .unwrap()
-        .root()
-        .join("data/configs.json");
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&config_path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
-    let modified = || fs::metadata(&config_path).unwrap().modified().unwrap();
-    let before = modified();
+    let path = freeze_config_mtime(&desktop);
+    let before = config_mtime(&path);
     desktop.page = Page::Settings;
     let mut runtime = keyboard_preview(desktop, Some("live"));
+    press_enter(&mut runtime, "live", 0.015);
     assert_eq!(runtime.presented_focus_key(), Some("live"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.015);
-    assert_eq!(runtime.presented_focus_key(), Some("live"));
-    assert_eq!(modified(), before, "reselecting Live rewrote Settings");
-    runtime.key(KeyEvent::from(Key::Right));
-    runtime.frame(0.02);
-    assert_eq!(runtime.presented_focus_key(), Some("pbe"));
-    assert_ne!(modified(), before, "selecting PBE did not write Settings");
-    let tree = runtime.accessibility_tree();
-    let (_, group) = tree
-        .nodes
-        .iter()
-        .find(|(_, node)| {
-            node.role() == Role::RadioGroup && node.label() == Some("Channel for older accounts")
-        })
-        .expect("Channel for older accounts radio group");
-    assert_eq!(group.children().len(), 2);
-    for id in group.children() {
-        let (_, node) = tree
-            .nodes
-            .iter()
-            .find(|(node_id, _)| node_id == id)
-            .unwrap();
-        assert_eq!(node.role(), Role::RadioButton);
-        assert_eq!(
-            node.toggled(),
-            Some(if node.author_id() == Some("pbe") {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-        );
-    }
+    assert_eq!(
+        config_mtime(&path),
+        before,
+        "reselecting Live rewrote Settings"
+    );
+    tap_to(&mut runtime, Key::Right, 0.02, "pbe");
+    assert_ne!(
+        config_mtime(&path),
+        before,
+        "selecting PBE did not write Settings"
+    );
+    assert_radio_group(
+        &runtime,
+        "Channel for older accounts",
+        "pbe",
+        &["live", "pbe"],
+    );
     runtime.update(|desktop, _| {
         assert_eq!(desktop.config("UsePbe"), json!(true));
         desktop.edit(None);
         assert_eq!(desktop.editor.profile.use_pbe, Some(false));
     });
     runtime.frame(0.03);
-    runtime.update(|_, tx| tx.focus("pbe", true));
-    runtime.frame(0.04);
-    assert_eq!(runtime.presented_focus_key(), Some("pbe"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.05);
+    focus_key(&mut runtime, "pbe", 0.04);
+    press_enter(&mut runtime, "pbe", 0.05);
     runtime.update(|desktop, _| {
         assert_eq!(desktop.editor.profile.use_pbe, Some(true));
         assert_eq!(desktop.config("UsePbe"), json!(true));
     });
-    runtime.key(KeyEvent::from(Key::Left));
-    runtime.frame(0.06);
-    assert_eq!(runtime.presented_focus_key(), Some("live"));
+    tap_to(&mut runtime, Key::Left, 0.06, "live");
     runtime.update(|desktop, _| {
         assert_eq!(desktop.editor.profile.use_pbe, Some(false));
         assert_eq!(desktop.config("UsePbe"), json!(true));
     });
-    use rune::accesskit::{Role, Toggled};
-    let tree = runtime.accessibility_tree();
-    let (_, group) = tree
-        .nodes
-        .iter()
-        .find(|(_, node)| node.role() == Role::RadioGroup && node.label() == Some("Launch channel"))
-        .expect("Launch channel radio group");
-    assert_eq!(group.children().len(), 2);
-    for (id, channel) in group.children().iter().zip(["live", "pbe"]) {
-        let (_, node) = tree
-            .nodes
-            .iter()
-            .find(|(node_id, _)| node_id == id)
-            .unwrap();
-        assert_eq!(node.role(), Role::RadioButton);
-        assert_eq!(node.author_id(), Some(channel));
-        assert_eq!(
-            node.toggled(),
-            Some(if channel == "live" {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-        );
-    }
+    assert_radio_group(&runtime, "Launch channel", "live", &["live", "pbe"]);
 }
 
 #[cfg(test)]
@@ -851,9 +826,7 @@ fn settings_switch_toggles_with_enter_and_keeps_focus() {
     desktop.page = Page::Settings;
     let mut runtime = keyboard_preview(desktop, Some("CloseToTray"));
     for (enabled, time) in [(true, 0.02), (false, 0.03)] {
-        assert_eq!(runtime.presented_focus_key(), Some("CloseToTray"));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time);
+        press_enter(&mut runtime, "CloseToTray", time);
         runtime.update(|desktop, _| assert_eq!(desktop.config("CloseToTray"), json!(enabled)));
     }
     assert_eq!(runtime.presented_focus_key(), Some("CloseToTray"));
@@ -882,41 +855,20 @@ fn settings_keyboard_can_select_an_accent_color() {
         tx.focus("blue", true);
     });
     runtime.frame(0.01);
-    assert_eq!(runtime.presented_focus_key(), Some("blue"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
+    press_enter(&mut runtime, "blue", 0.02);
     assert_eq!(runtime.presented_focus_key(), Some("blue"));
     runtime.update(|desktop, _| assert_eq!(desktop.config("AccentColor").as_str(), Some("blue")));
-    runtime.key(KeyEvent::from(Key::Right));
-    runtime.frame(0.03);
-    assert_eq!(runtime.presented_focus_key(), Some("green"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.04);
+    tap_to(&mut runtime, Key::Right, 0.03, "green");
     assert_eq!(runtime.presented_focus_key(), Some("green"));
     runtime.update(|desktop, _| assert_eq!(desktop.config("AccentColor").as_str(), Some("green")));
-    let tree = runtime.accessibility_tree();
-    let group = tree
-        .nodes
-        .iter()
-        .find(|(_, node)| node.role() == Role::RadioGroup && node.label() == Some("Accent color"))
-        .expect("Accent color radio group");
-    assert_eq!(group.1.children().len(), 10);
-    for id in group.1.children() {
-        let (_, swatch) = tree
-            .nodes
-            .iter()
-            .find(|(node_id, _)| node_id == id)
-            .unwrap();
-        assert_eq!(swatch.role(), Role::RadioButton);
-        assert_eq!(
-            swatch.toggled(),
-            Some(if swatch.author_id() == Some("green") {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-        );
-    }
+    assert_radio_group(
+        &runtime,
+        "Accent color",
+        "green",
+        &[
+            "white", "gold", "red", "blue", "green", "violet", "cyan", "orange", "pink", "gray",
+        ],
+    );
 }
 
 #[cfg(test)]
@@ -927,21 +879,14 @@ fn settings_keyboard_activation_keeps_focus_when_theme_changes() {
     desktop.page = Page::Settings;
     let mut runtime = keyboard_preview(desktop, None);
     for (key, time) in [("settings-appearance", 0.01), ("tft", 0.03)] {
-        runtime.update(|_, tx| tx.focus(key, true));
-        runtime.frame(time);
-        assert_eq!(runtime.presented_focus_key(), Some(key));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time + 0.01);
+        focus_key(&mut runtime, key, time);
+        press_enter(&mut runtime, key, time + 0.01);
         assert_eq!(runtime.presented_focus_key(), Some(key));
     }
     runtime.update(|desktop, _| assert_eq!(desktop.config("UIStyle"), json!("tft")));
-    runtime.key(KeyEvent::from(Key::Right));
-    runtime.frame(0.05);
-    assert_eq!(runtime.presented_focus_key(), Some("2xko"));
+    tap_to(&mut runtime, Key::Right, 0.05, "2xko");
     runtime.update(|desktop, _| assert_eq!(desktop.config("UIStyle"), json!("2xko")));
-    runtime.key(KeyEvent::from(Key::Tab));
-    runtime.frame(0.06);
-    assert_eq!(runtime.presented_focus_key(), Some("ThemeMode"));
+    tap_to(&mut runtime, Key::Tab, 0.06, "ThemeMode");
     let mut back = KeyEvent::from(Key::Tab);
     back.mods.shift = true;
     runtime.key(back);
@@ -966,8 +911,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
     fs::write(&corrupt, b"not a WebP").unwrap();
 
     let mut runtime = keyboard_preview(desktop, Some("upload-background"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
+    press(&mut runtime, Key::Enter, 0.02);
     assert!(runtime.file_dialog().is_some());
     runtime.resolve_file_dialog(Some(corrupt)).unwrap();
     runtime.frame(0.03);
@@ -982,8 +926,7 @@ fn a_corrupt_replacement_keeps_the_pending_upload_and_allows_retry() {
 
     let replacement = source.with_file_name("valorant-breach.webp");
     let replacement_bytes = fs::read(&replacement).unwrap();
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.04);
+    press(&mut runtime, Key::Enter, 0.04);
     assert!(runtime.file_dialog().is_some());
     runtime.resolve_file_dialog(Some(replacement)).unwrap();
     runtime.frame(0.05);
@@ -1010,9 +953,7 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
         .join("assets/backgrounds/profiles_bg/valorant-astra.webp");
     let mut runtime = keyboard_preview(desktop, Some("upload-background"));
     for (time, choice) in [(0.02, None), (0.04, Some(fixture))] {
-        assert_eq!(runtime.presented_focus_key(), Some("upload-background"));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time);
+        press_enter(&mut runtime, "upload-background", time);
         assert!(runtime.file_dialog().is_some());
         let picked = choice.is_some();
         runtime.resolve_file_dialog(choice).unwrap();
@@ -1029,9 +970,7 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
         tx.focus("background-preview", true);
     });
     runtime.frame(0.06);
-    assert_eq!(runtime.presented_focus_key(), Some("background-preview"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.07);
+    press_enter(&mut runtime, "background-preview", 0.07);
     assert_eq!(
         runtime.presented_focus_key(),
         Gallery::Valorant.presets().next()
@@ -1044,9 +983,7 @@ fn reselecting_the_original_preset_replaces_a_pending_upload() {
         tx.focus(preset, true);
     });
     runtime.frame(0.08);
-    assert_eq!(runtime.presented_focus_key(), Some(preset));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.09);
+    press_enter(&mut runtime, preset, 0.09);
     runtime.update(|desktop, _| {
         assert!(desktop.editor.upload.is_none());
         assert!(desktop.editor.preset_preview.is_some());
@@ -1080,9 +1017,7 @@ fn artwork_arrows_follow_rows_including_a_partial_last_row() {
             (Key::Down, last, 0.11),
             (Key::Down, last, 0.12),
         ] {
-            runtime.key(KeyEvent::from(key));
-            runtime.frame(time);
-            assert_eq!(runtime.presented_focus_key(), Some(tiles[expected]));
+            tap_to(&mut runtime, key, time, tiles[expected]);
         }
     }
 }
@@ -1184,12 +1119,8 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
         desktop.set_config("UIStyle", json!(style));
         desktop.show(Page::Settings);
         let mut runtime = keyboard_preview(desktop, Some("settings-general"));
-        runtime.key(KeyEvent::from(Key::Down));
-        runtime.frame(0.02);
-        assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(0.025);
-        assert_eq!(runtime.presented_focus_key(), Some("settings-general"));
+        tap_to(&mut runtime, Key::Down, 0.02, "settings-general");
+        press_enter(&mut runtime, "settings-general", 0.025);
         for active in ["settings-general", "settings-appearance"] {
             let tree = runtime.accessibility_tree();
             let tabs = tree
@@ -1216,9 +1147,7 @@ fn settings_announces_active_tab_and_panel_in_every_theme() {
             }
             assert_eq!(selected, [active]);
             if active == "settings-general" {
-                runtime.key(KeyEvent::from(Key::Right));
-                runtime.frame(0.03);
-                assert_eq!(runtime.presented_focus_key(), Some("settings-appearance"));
+                tap_to(&mut runtime, Key::Right, 0.03, "settings-appearance");
             }
         }
         assert!(runtime.accessibility_action("settings-general", Action::Click, None));
@@ -1282,13 +1211,9 @@ fn artwork_keyboard_navigation_works_before_thumbnails_are_ready() {
     let last = presets.last();
     // No Assets setup: keyboard selection must not depend on a finished image decode.
     let mut runtime = keyboard_preview(desktop, Some("teamfight-tactics"));
-    assert_eq!(runtime.presented_focus_key(), Some("teamfight-tactics"));
-    runtime.key(KeyEvent::from(Key::Enter));
-    runtime.frame(0.02);
+    press_enter(&mut runtime, "teamfight-tactics", 0.02);
     runtime.update(|desktop, _| assert_eq!(desktop.editor.gallery, assets::Gallery::Tft));
-    runtime.update(|_, tx| tx.focus("background-preview", true));
-    runtime.frame(0.03);
-    assert_eq!(runtime.presented_focus_key(), Some("background-preview"));
+    focus_key(&mut runtime, "background-preview", 0.03);
     for (key, focus) in [(Key::Enter, first), (Key::End, last), (Key::Enter, last)] {
         runtime.key(KeyEvent {
             key,
@@ -1308,11 +1233,8 @@ fn artwork_keyboard_navigation_works_before_thumbnails_are_ready() {
         ("background-preview", last, 0.06),
         ("default-image", Some("default-image"), 0.08),
     ] {
-        runtime.update(|_, tx| tx.focus(target, true));
-        runtime.frame(time);
-        assert_eq!(runtime.presented_focus_key(), Some(target));
-        runtime.key(KeyEvent::from(Key::Enter));
-        runtime.frame(time + 0.01);
+        focus_key(&mut runtime, target, time);
+        press_enter(&mut runtime, target, time + 0.01);
         assert_eq!(runtime.presented_focus_key(), expected);
     }
     runtime.update(|desktop, tx| {
@@ -1354,11 +1276,8 @@ fn editor_keyboard_cancel_discards_artwork_and_save_persists_it() {
             desktop.select_background(artwork);
         });
         runtime.frame(time);
-        runtime.update(|_, tx| tx.focus(target, true));
-        runtime.frame(time);
-        assert_eq!(runtime.presented_focus_key(), Some(target));
-        runtime.key(KeyEvent::from(key));
-        runtime.frame(time + 0.01);
+        focus_key(&mut runtime, target, time);
+        press_key(&mut runtime, key, time + 0.01, target);
         assert_eq!(runtime.presented_focus_key(), Some("add-account"));
         runtime.update(|desktop, _| {
             assert!(
