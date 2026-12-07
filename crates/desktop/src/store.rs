@@ -1,5 +1,5 @@
 use crate::session::OWNER_KEY;
-use riot_storage::{allocate_profile_directory, contained_path, reject_reparse_point};
+use crate::storage::{allocate_profile_directory, contained_path, reject_reparse_point};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::{

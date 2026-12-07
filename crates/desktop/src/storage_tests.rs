@@ -1,5 +1,5 @@
+use crate::storage::{allocate_profile_directory, contained_path};
 use crate::store::{Profile, Store};
-use riot_storage::{allocate_profile_directory, contained_path};
 use std::{fs, io, process::Command};
 
 #[test]

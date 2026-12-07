@@ -8,10 +8,10 @@ mod file_change;
 mod game_settings;
 mod language;
 mod lcu;
-mod maintenance;
 mod preferences;
 mod presence;
 mod session;
+mod storage;
 #[cfg(test)]
 mod storage_tests;
 mod store;
@@ -649,7 +649,7 @@ impl Desktop {
             return;
         }
         self.run_operation("Cleaning Riot log files…", |store, _| {
-            maintenance::clean_logs(store).map(Outcome::Message)
+            session::clean_logs(store).map(Outcome::Message)
         });
     }
 
@@ -658,7 +658,7 @@ impl Desktop {
             return;
         }
         self.run_operation("Updating the Vanguard service…", move |_, _| {
-            maintenance::vanguard(start).map(Outcome::Message)
+            session::vanguard(start).map(Outcome::Message)
         });
     }
 

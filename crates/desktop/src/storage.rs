@@ -11,7 +11,7 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 /// Checks lexical structure before joining and rejects reparse points on existing descendants.
 /// The caller supplies a trusted, absolute root and serializes writes.
-pub fn contained_path(root: &Path, relative: &str, nested: bool) -> io::Result<PathBuf> {
+pub(crate) fn contained_path(root: &Path, relative: &str, nested: bool) -> io::Result<PathBuf> {
     if !root.is_absolute() || !is_relative_path(relative.as_bytes(), nested) {
         return Err(invalid_path("invalid relative path"));
     }
@@ -28,7 +28,7 @@ pub fn contained_path(root: &Path, relative: &str, nested: bool) -> io::Result<P
     Ok(path)
 }
 
-pub fn reject_reparse_point(path: &Path) -> io::Result<()> {
+pub(crate) fn reject_reparse_point(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
             Err(invalid_path("reparse point in storage path"))
@@ -65,7 +65,7 @@ fn invalid_path(message: &'static str) -> io::Error {
 }
 
 /// Selects a profile directory name and reserves it by exclusive creation.
-pub fn allocate_profile_directory<'a>(
+pub(crate) fn allocate_profile_directory<'a>(
     name: &str,
     root: &Path,
     reserved: impl IntoIterator<Item = &'a str>,

@@ -1,5 +1,5 @@
+use crate::storage::reject_reparse_point;
 use crate::store::invalid;
-use riot_storage::reject_reparse_point;
 use std::{
     fs,
     io::{self, ErrorKind},

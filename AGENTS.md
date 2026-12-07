@@ -13,10 +13,10 @@ binaries, intermediates and the Verus cache stay in `target/`.
   `RiotGamesPrivateSettings.yaml`, `RiotClientSettings.yaml`, `client.config.yaml`
   and `client.settings.yaml`. Share only the preference files named by
   `preferences.rs`. Keep tokens and private settings inside the profile.
-- **Allocation.** Allocate new profile directories through `riot_storage` and
+- **Allocation.** Allocate new profile directories through `storage` and
   the proved selector. Reserve new directories with exclusive creation. Keep a
   profile's directory stable when its display name changes.
-- **Containment.** Use `riot_storage::contained_path` for app data and archive
+- **Containment.** Use `storage::contained_path` for app data and archive
   paths. Its caller supplies a trusted absolute root. The filesystem checks run
   separately from the lexical Verus predicate.
 - **Lifecycle.** `session.rs` drives the Verus state machine. Stop Riot, save a

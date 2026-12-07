@@ -180,7 +180,7 @@ cargo test --locked -p riot-switcher session::tests
 | Working on | Start here |
 | --- | --- |
 | Views, input and native app lifecycle | [`ui.rs`](crates/desktop/src/ui.rs), [`main.rs`](crates/desktop/src/main.rs) |
-| Profiles, Windows path containment and publication rollback | [`store.rs`](crates/desktop/src/store.rs), [`storage`](crates/storage/src/lib.rs), [`file_change.rs`](crates/desktop/src/file_change.rs) |
+| Profiles, Windows path containment and publication rollback | [`store.rs`](crates/desktop/src/store.rs), [`storage.rs`](crates/desktop/src/storage.rs), [`file_change.rs`](crates/desktop/src/file_change.rs) |
 | Switching, patchlines and shared preferences | [`session.rs`](crates/desktop/src/session.rs), [`preferences.rs`](crates/desktop/src/preferences.rs) |
 | Proof guarantees and what still requires Windows integration testing | [Verified contracts](crates/verified-core/README.md) |
 

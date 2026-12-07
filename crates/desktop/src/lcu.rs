@@ -1,9 +1,9 @@
+use crate::storage::contained_path;
 use crate::{
     preferences, session,
     store::{Patchline, Store},
 };
 use reqwest::{Method, blocking::Client, redirect::Policy};
-use riot_storage::contained_path;
 use rune::Waker;
 use serde_json::{Map, Value, json};
 use std::{

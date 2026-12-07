@@ -1,8 +1,8 @@
+use crate::storage::contained_path;
 use crate::{
     file_change::{FileChange, apply_changes, exists_as},
     store::{Profile, Store, read_json, write_json},
 };
-use riot_storage::contained_path;
 use riot_verified_core::settings::{LeagueRole, league_role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

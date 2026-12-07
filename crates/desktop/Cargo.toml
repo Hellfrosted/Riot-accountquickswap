@@ -21,7 +21,6 @@ quick-xml = { version = "0.42", features = ["async-tokio"] }
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "native-tls"] }
 riot_processes = { path = "../processes" }
-riot_storage = { path = "../storage" }
 riot_verified_core = { path = "../verified-core" }
 rodio = { version = "0.23", default-features = false, features = ["playback", "lewton"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402", default-features = false, features = ["accessibility", "svg", "native-file-dialog"] }

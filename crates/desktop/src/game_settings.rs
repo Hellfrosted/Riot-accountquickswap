@@ -1,9 +1,9 @@
+use crate::storage::contained_path;
 use crate::{
     preferences::{source_profile, sync_enabled},
     session,
     store::{Profile, Store, read_json, write_json},
 };
-use riot_storage::contained_path;
 use riot_verified_core::video::{decimal_token, replace_value};
 use serde::{Deserialize, Serialize};
 use std::{

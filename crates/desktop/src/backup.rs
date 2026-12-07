@@ -1,10 +1,10 @@
+use crate::storage::{contained_path, reject_reparse_point};
 use crate::store::{Store, invalid, read_json};
 use aes::{
     Aes256,
     cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
 };
 use hmac::{Hmac, Mac};
-use riot_storage::{contained_path, reject_reparse_point};
 use riot_verified_core::backup::{allowed_kdf_iterations, ciphertext_range};
 use serde_json::{Value, json};
 use sha2::{Sha256, digest::KeyInit};

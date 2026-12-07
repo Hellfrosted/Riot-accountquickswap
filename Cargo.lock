@@ -3452,7 +3452,6 @@ dependencies = [
  "rcgen",
  "reqwest",
  "riot_processes",
- "riot_storage",
  "riot_verified_core",
  "rodio",
  "rune",
@@ -3472,13 +3471,6 @@ name = "riot_processes"
 version = "0.1.0"
 dependencies = [
  "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "riot_storage"
-version = "0.1.0"
-dependencies = [
- "riot_verified_core",
 ]
 
 [[package]]
