@@ -12,6 +12,7 @@ use windows_sys::Win32::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
             TH32CS_SNAPPROCESS,
         },
+        Memory::{GetProcessHeap, HeapCompact},
         Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
             QueryFullProcessImageNameW, TerminateProcess,
@@ -50,6 +51,20 @@ pub fn process_snapshot_with_paths_matching(
             (image, pid, path)
         })
         .collect())
+}
+
+/// Releases free blocks at the top of the process heap back to the OS.
+/// Rust allocations are fixed (non-movable), so this only coalesces free
+/// space and decomits whole free segments; it cannot move a live block.
+/// Startup churn (view builds, JSON, decode scratch) otherwise leaves those
+/// pages committed for the life of the process.
+pub fn compact_process_heap() {
+    // SAFETY: GetProcessHeap returns the process heap handle (no close needed);
+    // HeapCompact with flags 0 is documented safe for any heap handle.
+    let heap = unsafe { GetProcessHeap() };
+    if !heap.is_null() {
+        let _ = unsafe { HeapCompact(heap, 0) };
+    }
 }
 
 fn executable_path(pid: u32) -> PathBuf {

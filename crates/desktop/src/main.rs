@@ -221,6 +221,7 @@ struct Desktop {
     cancel: Arc<AtomicBool>,
     preview: bool,
     _preview_data: Option<tempfile::TempDir>,
+    heap_compacted: bool,
 }
 
 impl Desktop {
@@ -295,6 +296,7 @@ impl Desktop {
             cancel: Arc::new(AtomicBool::new(false)),
             preview,
             _preview_data: preview_data,
+            heap_compacted: false,
         }
     }
 
@@ -779,6 +781,16 @@ impl Desktop {
             self.latest_version = result;
             changed = true;
         }
+        if !self.heap_compacted {
+            tx.wake_at(3.0);
+        }
+        if !self.heap_compacted && seconds >= 3.0 {
+            // One compaction after startup churn settles (first frames, image
+            // decodes): returns free heap segments to the OS so idle private
+            // bytes reflect live data, not launch scratch.
+            self.heap_compacted = true;
+            riot_processes::compact_process_heap();
+        }
         if let Some(deadline) = self.save_geometry_at {
             if seconds >= deadline {
                 if self.operation.is_some() {
@@ -1057,6 +1069,7 @@ impl Desktop {
             self.editor.artwork_audition = None;
             self.assets = None;
             self.audio = Audio::default();
+            riot_processes::compact_process_heap();
             CloseResponse::Close
         } else {
             tx.quit();
