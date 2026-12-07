@@ -1,4 +1,4 @@
-use crate::store::{Store, read_json};
+use crate::store::{Store, invalid, read_json};
 use aes::{
     Aes256,
     cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
@@ -11,7 +11,7 @@ use sha2::{Sha256, digest::KeyInit};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, Cursor, ErrorKind, Read, Write},
+    io::{self, Cursor, Read, Write},
     path::Path,
 };
 use zeroize::Zeroizing;
@@ -27,10 +27,6 @@ const MAX_EXTRACTED: u64 = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
 
 type Authentication = Hmac<Sha256>;
-
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, message)
-}
 
 fn hmac(key: &[u8]) -> Authentication {
     Authentication::new_from_slice(key).expect("HMAC accepts any key length")
@@ -311,6 +307,7 @@ fn extract(plain: &[u8], root: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::store::Profile;
+    use std::io::ErrorKind;
 
     #[test]
     fn current_backup_restores_sessions_and_backgrounds() -> io::Result<()> {

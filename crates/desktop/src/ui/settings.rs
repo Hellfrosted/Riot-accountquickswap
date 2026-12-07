@@ -17,22 +17,20 @@ pub(crate) enum SettingsTab {
 impl SettingsTab {
     const ALL: [Self; 4] = [Self::General, Self::Appearance, Self::Sync, Self::Data];
 
+    /// (key, title message id) in `SettingsTab` declaration order.
+    const ROWS: [(Self, &'static str, &'static str); 4] = [
+        (Self::General, "general", "general"),
+        (Self::Appearance, "appearance", "appearance"),
+        (Self::Sync, "sync", "shared-settings"),
+        (Self::Data, "data", "account-data"),
+    ];
+
     fn key(self) -> &'static str {
-        match self {
-            Self::General => "general",
-            Self::Appearance => "appearance",
-            Self::Sync => "sync",
-            Self::Data => "data",
-        }
+        Self::ROWS[self as usize].1
     }
 
     fn title(self) -> &'static str {
-        match self {
-            Self::General => "general",
-            Self::Appearance => "appearance",
-            Self::Sync => "shared-settings",
-            Self::Data => "account-data",
-        }
+        Self::ROWS[self as usize].2
     }
 }
 

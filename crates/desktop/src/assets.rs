@@ -327,6 +327,15 @@ pub(crate) fn read_artwork(path: &Path) -> io::Result<(Vec<u8>, String)> {
     Ok((bytes, extension))
 }
 
+/// Rune headless flags; these must never touch the real store or wait on wall-clock image timing.
+pub(crate) fn headless_requested() -> bool {
+    std::env::args_os().any(|arg| {
+        ["--snap", "--tree", "--script"]
+            .iter()
+            .any(|flag| arg == *flag)
+    })
+}
+
 pub struct Assets {
     pub cache: Arc<ImageCache>,
     pub headless: bool,
@@ -341,11 +350,7 @@ impl Assets {
     pub fn new(waker: Waker) -> Self {
         let cache = Arc::new(ImageCache::new(waker));
         // Rune runs headless frames on a virtual clock, while image workers use wall time.
-        let headless = std::env::args_os().any(|arg| {
-            ["--snap", "--tree", "--script"]
-                .iter()
-                .any(|flag| arg == *flag)
-        });
+        let headless = headless_requested();
         let assets = Self {
             // The 880-DIP backdrop and the cards share one decoded image.
             default_background: cache.load_scaled(

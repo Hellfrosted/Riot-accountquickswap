@@ -1,13 +1,12 @@
 use crate::{
     file_change::{FileChange, apply_changes, exists_as, recover_orphans},
-    store::{Patchline, Profile, Store},
+    store::{Patchline, Profile, Store, invalid},
 };
 pub use riot_processes::{process_snapshot, process_snapshot_with_paths};
 use riot_storage::contained_path;
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
 use std::{
-    env, fs,
-    io::{self, ErrorKind},
+    env, fs, io,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -516,10 +515,6 @@ pub fn system_command(program: &str) -> Command {
     let mut command = Command::new(system.join("System32").join(program));
     command.creation_flags(CREATE_NO_WINDOW);
     command
-}
-
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

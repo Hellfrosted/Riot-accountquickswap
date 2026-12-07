@@ -2,11 +2,12 @@
 // Copyright (C) 2018-2024 molenzwiebel and contributors.
 // Copyright (C) 2026 RiotSwitcher contributors. SPDX-License-Identifier: GPL-3.0-only
 
+use crate::store::invalid;
 use quick_xml::{Reader, Writer, events::Event};
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
-    io::{self, ErrorKind},
+    io,
     net::{Ipv4Addr, TcpListener},
     sync::{
         Arc, RwLock,
@@ -416,8 +417,4 @@ async fn filter(
         event_bytes.clear();
         wire.clear();
     }
-}
-
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, message)
 }

@@ -173,36 +173,40 @@ impl Theme {
         let skin = Skin::from_style(style);
         let (_, accent) = selected_accent(s);
         let light = light_theme(s, style);
-        let [background, rail, panel, edge, foreground, muted, accent] = match (style, light) {
-            ("league_client", false) => [
+        // Rows are (skin, light) pairs in `Skin` declaration order, dark row first.
+        const PALETTES: [[&str; 7]; 8] = [
+            [
                 "#010a13", "#060f1c", "#0b1927", "#746349", "#f0e6d2", "#a09b8c", "#c8aa6e",
             ],
-            ("league_client", true) => [
+            [
                 "#eee8da", "#f7f2e7", "#fffaf0", "#938163", "#192b36", "#57554c", "#76541d",
             ],
-            ("valorant", false) => [
+            [
                 "#0c141c", "#111d28", "#172530", "#61707e", "#f7f0e8", "#b2bcc4", "#ff6877",
             ],
-            ("valorant", true) => [
+            [
                 "#e9e5de", "#f4efe8", "#fffaf4", "#937d7b", "#172532", "#505962", "#aa253a",
             ],
-            ("tft", false) => [
+            [
                 "#081b23", "#102a35", "#153745", "#5f8290", "#eefaff", "#b4cfd7", "#80ddff",
             ],
-            ("tft", true) => [
+            [
                 "#deeff1", "#ecf9f8", "#f7ffff", "#718b92", "#163440", "#405e67", "#01648b",
             ],
-            ("2xko", false) => [
+            [
                 "#151617", "#202123", "#252729", "#6e7270", "#f8f9ef", "#bcc4bc", "#d5f74e",
             ],
-            ("2xko", true) => [
+            [
                 "#e8ecdc", "#f1f4e8", "#fafbf3", "#7c8a66", "#23291b", "#536149", "#426000",
             ],
-            _ => [
+        ];
+        let hex = match skin {
+            Skin::Neutral => [
                 "#080808", "#141414", "#191919", "#343434", "#f7f7f7", "#a9a9a9", accent,
             ],
-        }
-        .map(color);
+            _ => PALETTES[skin as usize * 2 + light as usize],
+        };
+        let [background, rail, panel, edge, foreground, muted, accent] = hex.map(color);
         Self {
             skin,
             background,

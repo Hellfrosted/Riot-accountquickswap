@@ -1,3 +1,4 @@
+use crate::store::invalid;
 use riot_storage::reject_reparse_point;
 use std::{
     fs,
@@ -207,10 +208,6 @@ fn copy_contents_at(source: &Path, destination: &Path, depth: usize) -> io::Resu
         )?;
     }
     Ok(())
-}
-
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]

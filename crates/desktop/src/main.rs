@@ -215,11 +215,7 @@ impl Desktop {
     fn open() -> Self {
         // Headless Rune flags must never render the real store, in any build.
         let preview = env::var_os("RIOT_SWITCHER_PREVIEW").is_some_and(|value| value == "1")
-            || env::args_os().any(|arg| {
-                ["--snap", "--tree", "--script"]
-                    .iter()
-                    .any(|flag| arg == *flag)
-            });
+            || assets::headless_requested();
         Self::open_mode(preview)
     }
 
