@@ -1,0 +1,20 @@
+/target/
+
+# Keep local binaries, diagnostics and account data out of Git.
+*.exe
+*.log
+**/data/profiles_data.json
+**/data/configs.json
+**/profiles/
+**/riotswitcher.lock
+**/riot-accountquickswap.lock
+**/session.lock
+
+# Signing material must never enter the tree if signing is introduced.
+*.pfx
+*.pvk
+*.snk
+*.cer
+
+.DS_Store
+Thumbs.db

@@ -1,0 +1,8 @@
+# rust-lld instead of MSVC link.exe (Wild linker is ELF-only).
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+# sccache caches across rebuilds/branches (incremental dev units bypass it);
+# linker still runs every link. setup.ps1 verifies sccache is installed.
+[build]
+rustc-wrapper = "sccache"

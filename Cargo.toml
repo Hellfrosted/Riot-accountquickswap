@@ -1,0 +1,49 @@
+[workspace]
+members = ["crates/desktop", "crates/processes", "crates/verified-core"]
+default-members = ["crates/desktop"]
+resolver = "2"
+
+[workspace.lints.rust]
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = 10 }
+pedantic = { level = "deny", priority = 3 }
+nursery = { level = "deny", priority = 3 }
+# Rune fork legitimately carries multiple major versions of transitive crates;
+# unifying would require patching upstream Rune. Allow keeps pedantic/nursery deny meaningful.
+multiple_crate_versions = "allow"
+redundant_clone = { level = "deny", priority = 9 }
+needless_pass_by_value = { level = "deny", priority = 9 }
+format_collect = { level = "deny", priority = 9 }
+assigning_clones = { level = "deny", priority = 9 }
+ref_option = { level = "deny", priority = 9 }
+permissions_set_readonly_false = { level = "deny", priority = 9 }
+missing_const_for_fn = { level = "deny", priority = 9 }
+suboptimal_flops = { level = "deny", priority = 9 }
+match_same_arms = { level = "deny", priority = 9 }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+# A single frontend unit overflows LLVM's 4 GiB buffer on the pinned toolchain.
+codegen-units = 4
+strip = "debuginfo"
+
+[profile.fast-release]
+inherits = "release"
+incremental = true
+lto = "off"
+
+# Rune forked renderer/window/text/accessibility crates; Cargo patches apply only
+# from the consuming workspace root.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+# No accesskit_atspi_common patch: Unix-only; forked 0.21.1 no longer satisfies
+# upstream's 0.21.2 requirement.
