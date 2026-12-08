@@ -1,0 +1,6 @@
+#!/bin/sh
+if ! command -v pwsh >/dev/null 2>&1; then
+    printf '%s\n' 'Riot Account Quickswap needs PowerShell 7 (pwsh) on Git’s PATH. Restart your Git client after installing it.' >&2
+    exit 1
+fi
+exec pwsh -NoProfile -File scripts/check.ps1
