@@ -67,6 +67,7 @@ no-accounts = 无账户
 no-accounts-yet = 尚未添加账户
 no-folder-selected = 未选择文件夹
 no-source = 无来源
+none = 无
 off = 关闭
 on = 开启
 open-riot-accountquickswap-backup = 打开 Riot Account Quickswap 备份

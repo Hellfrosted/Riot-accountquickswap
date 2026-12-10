@@ -18,3 +18,6 @@
 
 .DS_Store
 Thumbs.db
+
+# Windows Explorer folder customization
+desktop.ini

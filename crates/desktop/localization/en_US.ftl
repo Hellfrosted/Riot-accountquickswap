@@ -73,6 +73,7 @@ no-accounts = No accounts
 no-accounts-yet = No accounts yet
 no-folder-selected = No folder selected
 no-source = No source
+none = None
 off = Off
 on = On
 open-riot-accountquickswap-backup = Open Riot Account Quickswap backup

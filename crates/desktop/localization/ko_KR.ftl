@@ -67,6 +67,7 @@ no-accounts = 계정 없음
 no-accounts-yet = 아직 추가한 계정이 없습니다
 no-folder-selected = 선택한 폴더 없음
 no-source = 가져올 계정 없음
+none = 없음
 off = 끔
 on = 켬
 open-riot-accountquickswap-backup = Riot Account Quickswap 백업 열기

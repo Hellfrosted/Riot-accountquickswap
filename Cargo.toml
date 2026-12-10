@@ -38,12 +38,13 @@ lto = "off"
 # Rune forked renderer/window/text/accessibility crates; Cargo patches apply only
 # from the consuming workspace root.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "8fefd8e969307631fcf4e36e4c528d8ca22e3da8" }
 # No accesskit_atspi_common patch: Unix-only; forked 0.21.1 no longer satisfies
-# upstream's 0.21.2 requirement.
+# upstream's 0.21.2 requirement. No sctk-adwaita patch: Linux-only winit theme
+# crate dropped from the graph at 8fefd8e9 (default-features=false excludes
+# wayland-csd-frame), so the patch would go unused.

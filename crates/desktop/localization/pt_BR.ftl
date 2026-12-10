@@ -73,6 +73,7 @@ no-accounts = Nenhuma conta
 no-accounts-yet = Ainda não há contas
 no-folder-selected = Nenhuma pasta selecionada
 no-source = Sem origem
+none = Nenhum
 off = Desativado
 on = Ativado
 open-riot-accountquickswap-backup = Abrir backup do Riot Account Quickswap

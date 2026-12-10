@@ -67,6 +67,7 @@ no-accounts = Không có tài khoản
 no-accounts-yet = Chưa thêm tài khoản nào
 no-folder-selected = Chưa chọn thư mục
 no-source = Không có nguồn
+none = Không có
 off = Tắt
 on = Bật
 open-riot-accountquickswap-backup = Mở bản sao lưu Riot Account Quickswap

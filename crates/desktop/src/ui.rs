@@ -60,13 +60,6 @@ impl Skin {
             _ => Self::Neutral,
         }
     }
-
-    const fn editor(self) -> bool {
-        matches!(
-            self,
-            Self::Material | Self::FluentDesign | Self::TokyoNight | Self::JetStream | Self::Doki
-        )
-    }
 }
 
 // `Skin` describes only appearance. Screen layout follows the TFT arrangement
@@ -291,19 +284,37 @@ impl Theme {
     const fn radius(&self) -> f32 {
         match self.skin {
             Skin::League | Skin::Valorant | Skin::TwoXko => 0.0,
-            Skin::Tft => 8.0,
-            Skin::Material | Skin::FluentDesign | Skin::TokyoNight | Skin::Neutral => 4.0,
-            Skin::JetStream => 6.0,
-            Skin::Doki => 10.0,
+            Skin::Tft | Skin::TokyoNight => 8.0,
+            Skin::Material => 12.0,
+            Skin::FluentDesign | Skin::Neutral => 4.0,
+            Skin::JetStream => 3.0,
+            Skin::Doki => 14.0,
         }
     }
 
     fn panel(&self, view: El) -> El {
-        let view = view.fill(self.panel).radius(self.radius());
+        let view = view.radius(self.radius());
         match self.skin {
-            Skin::Valorant => view.border_sides([0.0, 0.0, 1.0, 3.0], self.edge),
-            Skin::TwoXko => view.border_sides([3.0, 0.0, 0.0, 0.0], self.edge),
-            _ => view.border(1.0, self.edge),
+            // Tonal elevation and lit acrylic fake depth with a near-panel
+            // gradient band; separation comes from fill steps, not a hard edge.
+            Skin::Material => view
+                .gradient(color("#ffffff").alpha(0.05), self.panel)
+                .border(1.0, self.edge.alpha(0.55)),
+            Skin::FluentDesign => view
+                .gradient(color("#ffffff").alpha(0.05), self.panel)
+                .border(1.0, self.edge.alpha(0.65)),
+            Skin::TokyoNight => view.gradient(self.rail, self.panel).border(1.0, self.edge),
+            Skin::JetStream => view
+                .fill(self.panel)
+                .border_sides([3.0, 1.0, 1.0, 1.0], self.edge),
+            Skin::Doki => view.fill(self.panel).border(1.0, self.edge.alpha(0.7)),
+            Skin::Valorant => view
+                .fill(self.panel)
+                .border_sides([0.0, 0.0, 1.0, 3.0], self.edge),
+            Skin::TwoXko => view
+                .fill(self.panel)
+                .border_sides([3.0, 0.0, 0.0, 0.0], self.edge),
+            _ => view.fill(self.panel).border(1.0, self.edge),
         }
     }
 
@@ -374,19 +385,52 @@ fn heading(title: &str, t: &Theme) -> El {
             .rotate(std::f32::consts::FRAC_PI_4),
         Skin::TwoXko => el().size(24.0, 7.0).fill(t.accent).rotate(-0.35),
         Skin::League => el(),
-        Skin::Material => el().size(10.0, 10.0).fill(t.accent),
+        Skin::Material => el()
+            .size(15.0, 15.0)
+            .radius(7.0)
+            .border(1.0, t.accent.alpha(0.4))
+            .center()
+            .child(el().size(9.0, 9.0).radius(5.0).fill(t.accent)),
         Skin::FluentDesign => el().size(4.0, 20.0).radius(2.0).fill(t.accent),
         Skin::Neutral => el()
             .size(9.0, 9.0)
             .fill(t.accent)
             .rotate(std::f32::consts::FRAC_PI_4),
-        Skin::TokyoNight => el().size(10.0, 10.0).radius(5.0).fill(t.accent),
-        Skin::JetStream => el().size(10.0, 10.0).radius(2.0).fill(t.accent),
-        Skin::Doki => el()
-            .size(11.0, 11.0)
-            .border(2.0, t.accent)
-            .radius(3.0)
-            .rotate(std::f32::consts::FRAC_PI_4),
+        Skin::TokyoNight => el()
+            .size(17.0, 17.0)
+            .radius(8.0)
+            .border(1.0, t.accent.alpha(0.45))
+            .center()
+            .child(el().size(9.0, 9.0).radius(5.0).fill(t.accent)),
+        Skin::JetStream => col()
+            .gap(3.0)
+            .items_center()
+            .child(el().size(16.0, 6.0).fill(t.accent).rotate(-0.35))
+            .child(el().size(9.0, 4.0).fill(t.accent.alpha(0.5)).rotate(-0.35)),
+        Skin::Doki => el().size(20.0, 20.0).children([
+            el().absolute(3.0, 4.0)
+                .size(11.0, 11.0)
+                .border(2.0, t.accent)
+                .radius(3.0)
+                .rotate(std::f32::consts::FRAC_PI_4),
+            el().absolute(6.0, 7.0)
+                .size(5.0, 5.0)
+                .fill(t.accent)
+                .rotate(std::f32::consts::FRAC_PI_4),
+            el().absolute(14.0, 1.0)
+                .size(5.0, 5.0)
+                .border(1.0, t.accent.alpha(0.8))
+                .rotate(std::f32::consts::FRAC_PI_4),
+        ]),
+    };
+    let rule = match t.skin {
+        Skin::TwoXko => el().grow(1.0).h(4.0).fill(t.edge),
+        Skin::Material => el().grow(1.0).h(3.0).radius(2.0).fill(t.accent.alpha(0.45)),
+        Skin::FluentDesign => el().grow(1.0).h(2.0).fill(t.accent.alpha(0.55)),
+        Skin::TokyoNight => el().grow(1.0).h(3.0).radius(2.0).fill(t.accent.alpha(0.65)),
+        Skin::JetStream => el().grow(1.0).h(3.0).fill(t.accent.alpha(0.5)),
+        Skin::Doki => el().grow(1.0).h(3.0).radius(2.0).fill(t.accent.alpha(0.5)),
+        _ => el().grow(1.0).h(4.0).fill(Color::TRANSPARENT),
     };
     row()
         .h(band)
@@ -394,11 +438,7 @@ fn heading(title: &str, t: &Theme) -> El {
         .gap(12.0)
         .child(el().size(24.0, 30.0).center().child(marker))
         .child(label)
-        .child(el().grow(1.0).h(4.0).fill(if t.skin == Skin::TwoXko {
-            t.edge
-        } else {
-            Color::TRANSPARENT
-        }))
+        .child(rule)
 }
 
 fn primary(key: impl Into<String>, title: &str, t: &Theme) -> El {
@@ -409,7 +449,33 @@ fn primary(key: impl Into<String>, title: &str, t: &Theme) -> El {
             .fill(color("#115ea3"))
             .border(1.0, color("#115ea3"))
             .hover_fill(color("#0f6cbd")),
-        skin if skin.editor() => button.fill(t.accent).hover_fill(t.accent.alpha(0.85)),
+        Skin::Material => button
+            .fill(t.accent)
+            .radius(18.0)
+            .hover_fill(t.accent.alpha(0.85)),
+        Skin::TokyoNight if t.light => button
+            .fill(t.accent)
+            .radius(18.0)
+            .hover_fill(t.accent.alpha(0.85)),
+        Skin::TokyoNight => button
+            .gradient(t.accent, color("#bb9af7"))
+            .radius(18.0)
+            .hover_fill(t.accent.alpha(0.85)),
+        Skin::JetStream => button
+            .linear_gradient(
+                0.8,
+                [
+                    (0.0, t.accent),
+                    (0.72, t.accent),
+                    (0.78, color("#4fd1c5")),
+                    (1.0, color("#4fd1c5")),
+                ],
+            )
+            .hover_fill(t.accent.alpha(0.85)),
+        Skin::Doki => button
+            .gradient(t.accent, color("#b388eb"))
+            .radius(18.0)
+            .hover_fill(t.accent.alpha(0.85)),
         Skin::Tft => button
             .gradient(color("#1878ac"), color("#0a4f82"))
             .hover_fill(color("#1878ac").alpha(0.85)),
@@ -433,6 +499,76 @@ fn primary_ink(t: &Theme) -> Color {
     }
 }
 
+fn styled_nav_link(nav_link: El, t: &Theme, active: bool, ink: Color) -> El {
+    match t.skin {
+        Skin::Tft => nav_link.border_sides([1.0, 1.0, 1.0, 3.0], if active { ink } else { t.edge }),
+        Skin::FluentDesign => nav_link
+            .fill(if active {
+                color("#3d3d3d")
+            } else {
+                Color::TRANSPARENT
+            })
+            .border_sides(
+                [0.0, 0.0, 2.0, 0.0],
+                if active { ink } else { Color::TRANSPARENT },
+            ),
+        Skin::Valorant => nav_link.border_sides([2.0, 0.0, 0.0, 0.0], ink),
+        Skin::TwoXko => nav_link.border_sides([0.0, 0.0, 0.0, 3.0], ink),
+        Skin::Material => nav_link
+            .fill(if active {
+                t.accent.alpha(0.16)
+            } else {
+                Color::TRANSPARENT
+            })
+            .radius(18.0)
+            .border_sides([0.0, 0.0, 0.0, 0.0], Color::TRANSPARENT),
+        Skin::TokyoNight => nav_link
+            .fill(if active {
+                t.accent.alpha(0.16)
+            } else {
+                Color::TRANSPARENT
+            })
+            .radius(18.0)
+            .border(
+                1.0,
+                if active {
+                    t.accent.alpha(0.7)
+                } else {
+                    Color::TRANSPARENT
+                },
+            ),
+        Skin::JetStream => nav_link
+            .fill(if active {
+                t.accent.alpha(0.18)
+            } else {
+                Color::TRANSPARENT
+            })
+            .border_sides(
+                [0.0, 0.0, 3.0, 0.0],
+                if active { ink } else { Color::TRANSPARENT },
+            ),
+        Skin::Doki => nav_link
+            .fill(if active {
+                t.accent.alpha(0.22)
+            } else {
+                Color::TRANSPARENT
+            })
+            .radius(18.0)
+            .border(
+                1.0,
+                if active {
+                    t.accent.alpha(0.5)
+                } else {
+                    Color::TRANSPARENT
+                },
+            ),
+        _ => nav_link.border_sides(
+            [0.0, 0.0, 2.0, 0.0],
+            if active { ink } else { Color::TRANSPARENT },
+        ),
+    }
+}
+
 fn navigation(s: &Desktop, t: &Theme) -> El {
     let wordmark = t
         .title_text("Riot Account Quickswap", 18.0, t.accent)
@@ -453,7 +589,7 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
         .press_on_return()
         .checked(s.page == Page::Editor)
         .child(t.label("add-account", 15.0, primary_ink(t)).wrap())
-        .on_press_tx(|s: &mut Desktop, tx| {
+        .on_press(|s: &mut Desktop, tx: &mut Tx| {
             s.show(Page::Editor);
             if s.page == Page::Editor && tx.focus_visible() {
                 tx.focus("account-name", true);
@@ -469,33 +605,13 @@ fn navigation(s: &Desktop, t: &Theme) -> El {
                 .checked(active)
                 .fill(t.accent.alpha(if active { 0.12 } else { 0.0 }))
                 .child(t.title_text(t.tr(title), 15.0, ink).wrap())
-                .on_press_tx(move |s: &mut Desktop, tx| {
+                .on_press(move |s: &mut Desktop, tx: &mut Tx| {
                     s.show(page);
                     tx.instant();
                 })
                 .w_full()
                 .justify_start();
-            match t.skin {
-                Skin::Tft => {
-                    nav_link.border_sides([1.0, 1.0, 1.0, 3.0], if active { ink } else { t.edge })
-                }
-                Skin::FluentDesign => nav_link
-                    .fill(if active {
-                        color("#3d3d3d")
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .border_sides(
-                        [0.0, 0.0, 2.0, 0.0],
-                        if active { ink } else { Color::TRANSPARENT },
-                    ),
-                Skin::Valorant => nav_link.border_sides([2.0, 0.0, 0.0, 0.0], ink),
-                Skin::TwoXko => nav_link.border_sides([0.0, 0.0, 0.0, 3.0], ink),
-                _ => nav_link.border_sides(
-                    [0.0, 0.0, 2.0, 0.0],
-                    if active { ink } else { Color::TRANSPARENT },
-                ),
-            }
+            styled_nav_link(nav_link, t, active, ink)
         });
     col()
         .w((t.scale - 1.0).mul_add(58.0, 163.0))
@@ -516,6 +632,84 @@ fn card_art_size(t: &Theme) -> (f32, f32) {
         (t.scale - 1.0).mul_add(106.0, width),
         (t.scale - 1.0).mul_add(24.0, height),
     )
+}
+
+fn card_overlay(art: El, t: &Theme) -> El {
+    match t.skin {
+        Skin::Valorant => art.child(
+            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .w(3.0)
+                .fill(t.accent),
+        ),
+        Skin::TwoXko => art.child(
+            el().pin(None, Some(-22.0), Some(27.0), Some(-12.0))
+                .w(8.0)
+                .rotate(0.30)
+                .fill(t.accent.alpha(0.78)),
+        ),
+        // Material stays flat and tonal: the solid chip bar carries the text.
+        Skin::Material => art,
+        Skin::FluentDesign => art.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.55)),
+        ),
+        Skin::TokyoNight => art
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
+            )
+            .child(
+                el().pin(None, Some(0.0), Some(0.0), None)
+                    .size(170.0, 110.0)
+                    .radial_gradient(
+                        [0.7, 0.3],
+                        [150.0, 100.0],
+                        [
+                            (0.0, color("#bb9af7").alpha(0.22)),
+                            (1.0, Color::TRANSPARENT),
+                        ],
+                    ),
+            ),
+        Skin::JetStream => art
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.6)),
+            )
+            .child(
+                el().pin(None, Some(10.0), Some(12.0), None)
+                    .size(56.0, 3.0)
+                    .fill(t.accent.alpha(0.55))
+                    .rotate(-0.35),
+            )
+            .child(
+                el().pin(None, Some(20.0), Some(24.0), None)
+                    .size(36.0, 3.0)
+                    .fill(t.accent.alpha(0.4))
+                    .rotate(-0.35),
+            ),
+        Skin::Doki => art
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
+            )
+            .child(
+                el().pin(None, Some(12.0), Some(14.0), None)
+                    .size(10.0, 10.0)
+                    .radius(2.0)
+                    .fill(t.accent.alpha(0.85))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            )
+            .child(
+                el().pin(None, Some(26.0), Some(30.0), None)
+                    .size(6.0, 6.0)
+                    .fill(t.accent.alpha(0.7))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            ),
+        _ => art.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
+        ),
+    }
 }
 
 fn card_art(image: Option<&Image>, name: &str, pbe: bool, t: &Theme) -> El {
@@ -550,27 +744,25 @@ fn card_art(image: Option<&Image>, name: &str, pbe: bool, t: &Theme) -> El {
             .fill(t.background)
             .border_sides([3.0, 0.0, 0.0, 0.0], t.accent),
         Skin::FluentDesign => bar.fill(t.panel).border(1.0, t.edge),
+        Skin::Material => bar
+            .radius(12.0)
+            .fill(t.panel)
+            .border_sides([0.0, 0.0, 0.0, 0.0], Color::TRANSPARENT),
+        Skin::TokyoNight => bar
+            .fill(t.panel)
+            .border_sides([2.0, 1.0, 1.0, 1.0], t.accent),
+        Skin::JetStream => bar
+            .fill(t.rail)
+            .border_sides([1.0, 1.0, 3.0, 1.0], t.accent),
+        Skin::Doki => bar
+            .radius(10.0)
+            .fill(t.panel)
+            .border(1.0, t.accent.alpha(0.45)),
         _ => bar
             .fill(t.background)
             .border(1.0, channel_color.alpha(0.65)),
     };
-    let art = match t.skin {
-        Skin::Valorant => art.child(
-            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-                .w(3.0)
-                .fill(t.accent),
-        ),
-        Skin::TwoXko => art.child(
-            el().pin(None, Some(-22.0), Some(27.0), Some(-12.0))
-                .w(8.0)
-                .rotate(0.30)
-                .fill(t.accent.alpha(0.78)),
-        ),
-        _ => art.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .gradient(Color::TRANSPARENT, Color::BLACK.alpha(0.86)),
-        ),
-    };
+    let art = card_overlay(art, t);
     art.child(bar)
 }
 
@@ -744,7 +936,7 @@ fn selected_panel(s: &Desktop, t: &Theme, index: usize, profile: &Profile) -> El
             button("edit", "edit", t)
                 .press_on_return()
                 .child(t.label("edit", 15.0, t.foreground))
-                .on_press_tx(move |s: &mut Desktop, tx| {
+                .on_press(move |s: &mut Desktop, tx: &mut Tx| {
                     s.edit(Some(index));
                     if s.page == Page::Editor && tx.focus_visible() {
                         tx.focus("account-name", true);
@@ -957,7 +1149,7 @@ fn background_preview(s: &Desktop, name: &str, t: &Theme) -> El {
             .focusable(true)
             .press_on_return()
             .cursor(rune::Cursor::Pointer)
-            .on_press_tx(|s: &mut Desktop, tx| {
+            .on_press(|s: &mut Desktop, tx: &mut Tx| {
                 let selected = if s.editor.upload.is_none() {
                     assets::Gallery::find_preset(&s.editor.profile.custom_background_image)
                 } else {
@@ -1050,7 +1242,7 @@ fn artwork_tile(
     let cell = labeled_button(path, title.as_ref(), t)
         .focus_selected(selected)
         .checked(selected)
-        .on_press_tx(move |s: &mut Desktop, tx| {
+        .on_press(move |s: &mut Desktop, tx: &mut Tx| {
             if !s.select_background(path) {
                 tx.live_only();
             }
@@ -1139,7 +1331,7 @@ fn gallery_tabs(group: assets::Gallery, large_text: bool, t: &Theme) -> El {
             } else {
                 item
             };
-            item.on_press_tx(move |s: &mut Desktop, tx| {
+            item.on_press(move |s: &mut Desktop, tx: &mut Tx| {
                 if !s.show_gallery(tab) {
                     tx.live_only();
                 } else if large_text {
@@ -1197,7 +1389,7 @@ fn background_gallery(s: &Desktop, t: &Theme) -> El {
         controls.child(heading).child(el().grow(1.0))
     };
     let default =
-        choice("default-image", default_selected, t).on_press_tx(|s: &mut Desktop, tx| {
+        choice("default-image", default_selected, t).on_press(|s: &mut Desktop, tx: &mut Tx| {
             if !s.select_background("") {
                 tx.live_only();
             }
@@ -1205,7 +1397,7 @@ fn background_gallery(s: &Desktop, t: &Theme) -> El {
     let upload = button("upload-background", "upload-image", t)
         .press_on_return()
         .child(t.label("upload-image", 15.0, t.foreground).shrink().wrap())
-        .on_press_tx(move |_: &mut Desktop, tx| {
+        .on_press(move |_: &mut Desktop, tx: &mut Tx| {
             tx.open_file(
                 FileDialogOptions {
                     title: dialog_title.clone(),
@@ -1260,14 +1452,16 @@ fn channel_picker(s: &Desktop, t: &Theme) -> El {
         .gap(8.0)
         .flex_wrap()
         .children([("live", false), ("pbe", true)].map(|(title, value)| {
-            radio_choice(title, current == value, t).on_press_tx(move |s: &mut Desktop, tx| {
-                if s.editor.profile.use_pbe == Some(value) {
-                    tx.live_only();
-                } else {
-                    s.editor.profile.use_pbe = Some(value);
-                    s.play(Cue::Toggle);
-                }
-            })
+            radio_choice(title, current == value, t).on_press(
+                move |s: &mut Desktop, tx: &mut Tx| {
+                    if s.editor.profile.use_pbe == Some(value) {
+                        tx.live_only();
+                    } else {
+                        s.editor.profile.use_pbe = Some(value);
+                        s.play(Cue::Toggle);
+                    }
+                },
+            )
         }))
 }
 
@@ -1280,7 +1474,7 @@ fn editor_actions(t: &Theme) -> El {
             button("cancel", "cancel", t)
                 .press_on_return()
                 .child(t.label("cancel", 15.0, t.foreground))
-                .on_press_tx(|s: &mut Desktop, tx| {
+                .on_press(|s: &mut Desktop, tx: &mut Tx| {
                     s.dismiss_with_focus(tx);
                 }),
         )
@@ -1288,7 +1482,7 @@ fn editor_actions(t: &Theme) -> El {
             primary("save-account", "save-account", t)
                 .press_on_return()
                 .child(t.label("save-account", 15.0, primary_ink(t)))
-                .on_press_tx(|s: &mut Desktop, tx| {
+                .on_press(|s: &mut Desktop, tx: &mut Tx| {
                     s.save_editor();
                     if s.page == Page::Accounts {
                         s.restore_focus_after_edit(tx);
@@ -1438,7 +1632,7 @@ fn pick_backup(s: &Desktop, tx: &mut Tx, action: BackupAction) {
 }
 
 fn modal_panel(key: &str, title: &str, t: &Theme) -> El {
-    col()
+    let dialog = col()
         .key(key)
         .role("dialog")
         .label(t.tr(title))
@@ -1447,8 +1641,14 @@ fn modal_panel(key: &str, title: &str, t: &Theme) -> El {
         })
         .padding(22.0)
         .fill(t.panel)
-        .radius(t.radius())
-        .border(1.0, t.accent)
+        .radius(t.radius());
+    let dialog = match t.skin {
+        Skin::JetStream => dialog.border_sides([3.0, 1.0, 1.0, 1.0], t.accent),
+        Skin::Doki => dialog.border(1.0, t.accent.alpha(0.55)),
+        Skin::Material => dialog.border(1.0, t.edge.alpha(0.6)),
+        _ => dialog.border(1.0, t.accent),
+    };
+    dialog
         .transition(Transition::scale(0.94).combined(Transition::opacity()))
         .child(t.title_text(t.tr(title), 22.0, t.foreground))
 }
@@ -1538,6 +1738,10 @@ fn backup_dialog(s: &Desktop, t: &Theme) -> Option<El> {
     Some(modal_overlay("backup-scrim", panel))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match arm per skin backdrop motif"
+)]
 fn accounts_backdrop(s: &Desktop, t: &Theme) -> Option<El> {
     if s.page != Page::Accounts {
         return None;
@@ -1603,11 +1807,122 @@ fn accounts_backdrop(s: &Desktop, t: &Theme) -> Option<El> {
                 .fill(faint)
                 .rotate(0.36)
         })),
+        Skin::Material => backdrop
+            .radial_gradient(
+                [0.82, 0.18],
+                [780.0, 470.0],
+                [(0.0, faint), (1.0, Color::TRANSPARENT)],
+            )
+            .child(
+                el().pin(None, Some(-40.0), Some(60.0), None)
+                    .size(170.0, 170.0)
+                    .radius(85.0)
+                    .border(1.0, t.accent.alpha(0.12)),
+            ),
+        Skin::FluentDesign => backdrop
+            .linear_gradient(
+                std::f32::consts::FRAC_PI_2,
+                [(0.0, Color::WHITE.alpha(0.05)), (1.0, Color::TRANSPARENT)],
+            )
+            .child(
+                el().pin(None, Some(92.0), Some(64.0), None)
+                    .size(300.0, 210.0)
+                    .radius(8.0)
+                    .fill(Color::WHITE.alpha(0.03))
+                    .border(1.0, Color::WHITE.alpha(0.08)),
+            )
+            .child(
+                el().pin(None, Some(150.0), Some(120.0), None)
+                    .size(250.0, 170.0)
+                    .radius(8.0)
+                    .fill(t.accent.alpha(0.05))
+                    .border(1.0, t.accent.alpha(0.18)),
+            ),
+        Skin::TokyoNight => backdrop
+            .radial_gradient(
+                [0.82, 0.18],
+                [780.0, 470.0],
+                [
+                    (0.0, t.accent.alpha(if t.light { 0.1 } else { 0.18 })),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            )
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radial_gradient(
+                        [0.08, 0.85],
+                        [520.0, 320.0],
+                        [
+                            (0.0, color("#bb9af7").alpha(0.12)),
+                            (1.0, Color::TRANSPARENT),
+                        ],
+                    ),
+            )
+            .children([
+                el().pin(Some(70.0), Some(90.0), None, None)
+                    .size(14.0, 14.0)
+                    .border(1.0, t.accent.alpha(0.25))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+                el().pin(Some(150.0), Some(210.0), None, None)
+                    .size(10.0, 10.0)
+                    .border(1.0, t.accent.alpha(0.2))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            ]),
+        Skin::JetStream => backdrop
+            .radial_gradient(
+                [0.85, 0.12],
+                [620.0, 380.0],
+                [(0.0, faint), (1.0, Color::TRANSPARENT)],
+            )
+            .children([36.0, 92.0, 148.0].map(|right| {
+                el().pin(None, Some(-90.0), Some(right), None)
+                    .size(10.0, 790.0)
+                    .fill(faint)
+                    .rotate(0.34)
+            })),
+        Skin::Doki => backdrop
+            .radial_gradient(
+                [0.82, 0.18],
+                [780.0, 470.0],
+                [(0.0, t.accent.alpha(0.16)), (1.0, Color::TRANSPARENT)],
+            )
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radial_gradient(
+                        [0.08, 0.85],
+                        [520.0, 320.0],
+                        [
+                            (0.0, color("#9a7fc0").alpha(0.14)),
+                            (1.0, Color::TRANSPARENT),
+                        ],
+                    ),
+            )
+            .children([
+                el().pin(Some(90.0), Some(70.0), None, None)
+                    .size(14.0, 14.0)
+                    .border(1.0, t.accent.alpha(0.25))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+                el().pin(Some(190.0), Some(170.0), None, None)
+                    .size(10.0, 10.0)
+                    .border(1.0, t.accent.alpha(0.2))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+                el().pin(Some(60.0), Some(420.0), None, None)
+                    .size(8.0, 8.0)
+                    .fill(t.accent.alpha(0.3))
+                    .rotate(std::f32::consts::FRAC_PI_4),
+            ]),
         _ => return None,
     })
 }
 
 fn footer(s: &Desktop, t: &Theme) -> El {
+    let (top_width, top_color) = match t.skin {
+        // Tonal steps separate the footer in Material; JetStream gets a
+        // thick accent header rule instead of a hairline.
+        Skin::Material => (0.0, Color::TRANSPARENT),
+        Skin::JetStream => (2.0, t.accent.alpha(0.6)),
+        _ => (1.0, t.edge),
+    };
     let footer = row()
         .w_full()
         .min_h(36.0)
@@ -1615,7 +1930,7 @@ fn footer(s: &Desktop, t: &Theme) -> El {
         .items_center()
         .gap(12.0)
         .fill(t.rail)
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.edge)
+        .border_sides([top_width, 0.0, 0.0, 0.0], top_color)
         .child(
             t.raw(s.status.text(t.locale), 14.0, t.accent)
                 .grow(1.0)
@@ -1633,7 +1948,7 @@ fn footer(s: &Desktop, t: &Theme) -> El {
         footer.child(
             labeled_button("release-notice", title.clone(), t)
                 .child(t.raw(title, 14.0, t.foreground))
-                .on_press_tx(|s: &mut Desktop, tx| {
+                .on_press(|s: &mut Desktop, tx: &mut Tx| {
                     if let Err(error) = tx.open_url(
                         "https://github.com/Hellfrosted/Riot-accountquickswap/releases/latest",
                     ) {

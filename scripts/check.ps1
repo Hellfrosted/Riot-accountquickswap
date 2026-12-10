@@ -61,7 +61,8 @@ try {
     $fullMetadata = cargo metadata --locked --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not read full Cargo metadata.' }
     # accesskit_atspi_common intentionally unpatched (Unix-only; fork lags upstream; Windows-only workspace).
-    $patchedNames = @('winit', 'sctk-adwaita', 'parley_engine', 'wgpu-hal', 'naga', 'accesskit_windows', 'accesskit_macos')
+    # sctk-adwaita likewise: Linux-only, out of the graph at Rune 8fefd8e9 with default-features=false.
+    $patchedNames = @('winit', 'parley_engine', 'wgpu-hal', 'naga', 'accesskit_windows', 'accesskit_macos')
     foreach ($name in $patchedNames) {
         $selected = @($fullMetadata.packages | Where-Object { $_.name -eq $name })
         foreach ($package in $selected) {

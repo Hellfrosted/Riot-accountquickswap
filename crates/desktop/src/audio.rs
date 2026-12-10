@@ -32,6 +32,26 @@ impl Cue {
                 asset!("sfx/2xko-select.ogg"),
                 asset!("sfx/2xko-confirm.ogg"),
             ),
+            "material" => (
+                asset!("sfx/material-select.ogg"),
+                asset!("sfx/material-confirm.ogg"),
+            ),
+            "fluent" => (
+                asset!("sfx/fluent-select.ogg"),
+                asset!("sfx/fluent-confirm.ogg"),
+            ),
+            "tokyo_night" => (
+                asset!("sfx/tokyo-night-select.ogg"),
+                asset!("sfx/tokyo-night-confirm.ogg"),
+            ),
+            "jetstream" => (
+                asset!("sfx/jetstream-select.ogg"),
+                asset!("sfx/jetstream-confirm.ogg"),
+            ),
+            "doki" => (
+                asset!("sfx/doki-select.ogg"),
+                asset!("sfx/doki-confirm.ogg"),
+            ),
             _ => return self.league_clip(),
         };
         match self {
@@ -87,7 +107,7 @@ impl Audio {
         } else if let Ok(decoder) = Decoder::new_vorbis(Cursor::new(bytes)) {
             let (channels, rate) = (decoder.channels(), decoder.sample_rate());
             let samples: Vec<f32> = decoder.collect();
-            if self.cache.len() < 16 && !samples.is_empty() && !samples.iter().all(|s| *s == 0.0) {
+            if self.cache.len() < 32 && !samples.is_empty() && !samples.iter().all(|s| *s == 0.0) {
                 self.cache.push((key, channels, rate, samples.clone()));
             }
             SamplesBuffer::new(channels, rate, samples)
@@ -117,15 +137,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn game_themes_have_distinct_cues() -> Result<(), Box<dyn std::error::Error>> {
+    fn every_theme_has_distinct_cues() -> Result<(), Box<dyn std::error::Error>> {
         let mut clips = std::collections::HashSet::new();
-        for style in ["league_client", "valorant", "tft", "2xko"] {
+        for style in [
+            "league_client",
+            "valorant",
+            "tft",
+            "2xko",
+            "material",
+            "fluent",
+            "tokyo_night",
+            "jetstream",
+            "doki",
+        ] {
             for cue in [Cue::Click, Cue::Confirm] {
                 let (clip, _) = cue.clip(style);
                 let samples: Vec<_> = Decoder::new_vorbis(Cursor::new(clip))?
                     .map(f32::to_bits)
                     .collect();
-                assert!(clips.insert(samples), "reused game cue: {style}");
+                assert!(clips.insert(samples), "reused theme cue: {style}");
             }
         }
         Ok(())

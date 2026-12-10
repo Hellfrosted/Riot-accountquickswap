@@ -564,6 +564,41 @@ fn settings_tokyo_color_mode_picks_night_storm_and_light() {
 
 #[cfg(test)]
 #[test]
+fn editor_themes_without_a_color_mode_choice_report_none() {
+    // Editor palettes are fixed (Tokyo Night excepted): there is no mode to
+    // pick, so the row reads None and exposes no ThemeMode control at all.
+    for style in ["material", "fluent", "jetstream", "doki"] {
+        let mut desktop = settings_desktop(ui::SettingsTab::Appearance);
+        desktop.set_config("UIStyle", json!(style));
+        let mut runtime = keyboard_preview(desktop, None);
+        runtime.frame(0.02);
+        let tree = runtime.accessibility_tree();
+        let texts: Vec<&str> = tree
+            .nodes
+            .iter()
+            .flat_map(|(_, node)| [node.label(), node.value(), node.description()])
+            .flatten()
+            .collect();
+        assert!(
+            texts.contains(&"None"),
+            "{style} color mode does not read None"
+        );
+        assert!(
+            !texts.contains(&"Dark"),
+            "{style} color mode still reads Dark"
+        );
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|(_, node)| node.author_id() == Some("ThemeMode")),
+            "{style} exposes a ThemeMode picker"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn editor_announces_the_inherited_launch_channel_without_overriding_it() {
     use rune::accesskit::{Role, Toggled};
 
