@@ -870,13 +870,10 @@ pub fn capture(store: &Store, local: &Path, previous: &Profile) -> io::Result<()
 }
 
 pub fn deploy(store: &Store, local: &Path) -> io::Result<()> {
-    // One lazy snapshot for all targets; publish guard re-reads settings file.
-    let processes: std::cell::OnceCell<io::Result<Vec<(String, u32)>>> = std::cell::OnceCell::new();
+    // Publish guards must reflect publish time, not first-check time.
     deploy_with(store, local, |target| {
-        processes
-            .get_or_init(|| session::process_snapshot_matching(&TARGET_IMAGES))
-            .as_ref()
-            .is_ok_and(|snapshot| target.stopped(snapshot))
+        session::process_snapshot_matching(&TARGET_IMAGES)
+            .is_ok_and(|snapshot| target.stopped(&snapshot))
     })
 }
 

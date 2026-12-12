@@ -2,16 +2,19 @@ use crate::storage::{contained_path, reject_reparse_point};
 use crate::store::{Store, invalid, read_bounded, read_json};
 use aes::{
     Aes256,
-    cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
+    cipher::{
+        BlockCipherEncrypt, BlockModeDecrypt, Key, KeyInit as AesKeyInit, KeyIvInit,
+        block_padding::Pkcs7,
+    },
 };
 use hmac::{Hmac, Mac};
 use riot_verified_core::backup::{allowed_kdf_iterations, ciphertext_range};
 use serde_json::{Value, json};
-use sha2::{Sha256, digest::KeyInit};
+use sha2::Sha256;
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, Cursor, Read, Write},
+    io::{self, Cursor, Read, Seek, Write},
     path::Path,
 };
 use zeroize::Zeroizing;
@@ -51,12 +54,34 @@ fn keys(
     )
 }
 
-fn seal(plain: &[u8], password: &str, mut out: impl Write) -> io::Result<()> {
+fn encrypt_block(
+    cipher: &Aes256,
+    prev: &mut [u8; 16],
+    plain: &[u8; 16],
+    out: &mut impl Write,
+    tag: &mut Authentication,
+) -> io::Result<()> {
+    let mut xored = [0u8; 16];
+    for index in 0..16 {
+        xored[index] = plain[index] ^ prev[index];
+    }
+    let mut block: aes::Block = xored.into();
+    cipher.encrypt_block(&mut block);
+    let mut ciphertext = [0u8; 16];
+    ciphertext.copy_from_slice(&block);
+    out.write_all(&ciphertext)?;
+    tag.update(&ciphertext);
+    prev.copy_from_slice(&ciphertext);
+    Ok(())
+}
+
+fn seal_file(source: &Path, password: &str, mut out: impl Write) -> io::Result<()> {
     if password.chars().count() < 12 {
         return Err(invalid(
             "Use at least twelve characters for the backup password.",
         ));
     }
+    let plain_len = fs::metadata(source)?.len();
     let mut salt = [0; 16];
     let mut iv = [0; 16];
     getrandom::fill(&mut salt).map_err(io::Error::other)?;
@@ -68,14 +93,46 @@ fn seal(plain: &[u8], password: &str, mut out: impl Write) -> io::Result<()> {
     header.extend_from_slice(&ITERATIONS.to_be_bytes());
     header.extend_from_slice(&salt);
     header.extend_from_slice(&iv);
-    header.extend_from_slice(&(plain.len() as u64).to_be_bytes());
-    let ciphertext = cbc::Encryptor::<Aes256>::new((&*enc).into(), (&iv).into())
-        .encrypt_padded_vec::<Pkcs7>(plain);
+    header.extend_from_slice(&plain_len.to_be_bytes());
+    let cipher = Aes256::new(&Key::<Aes256>::from(*enc));
+    let mut prev = iv;
     let mut tag = hmac(auth.as_slice());
     tag.update(&header);
-    tag.update(&ciphertext);
     out.write_all(&header)?;
-    out.write_all(&ciphertext)?;
+    let mut input = File::open(source)?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut pending: Vec<u8> = Vec::with_capacity(buffer.len() + 16);
+    let mut start = 0;
+    loop {
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        pending.extend_from_slice(&buffer[..read]);
+        while pending.len() - start > 16 {
+            let mut plain = [0u8; 16];
+            plain.copy_from_slice(&pending[start..start + 16]);
+            encrypt_block(&cipher, &mut prev, &plain, &mut out, &mut tag)?;
+            start += 16;
+        }
+        if start > 0 {
+            pending.drain(..start);
+            start = 0;
+        }
+    }
+    let tail = &pending[start..];
+    if tail.len() == 16 {
+        let mut plain = [0u8; 16];
+        plain.copy_from_slice(tail);
+        encrypt_block(&cipher, &mut prev, &plain, &mut out, &mut tag)?;
+        encrypt_block(&cipher, &mut prev, &[16u8; 16], &mut out, &mut tag)?;
+    } else {
+        let pad_len = u8::try_from(16 - tail.len()).expect("tail is within one block");
+        let mut plain = [0u8; 16];
+        plain[..tail.len()].copy_from_slice(tail);
+        plain[tail.len()..].fill(pad_len);
+        encrypt_block(&cipher, &mut prev, &plain, &mut out, &mut tag)?;
+    }
     out.write_all(&tag.finalize().into_bytes())?;
     Ok(())
 }
@@ -137,60 +194,74 @@ pub fn export(store: &Store, target: &Path, password: &str) -> io::Result<usize>
             "Save the backup outside the Riot Account Quickswap data folder.",
         ));
     }
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    zip.start_file(MANIFEST, options)?;
-    serde_json::to_writer(
-        &mut zip,
-        &json!({
-            "app": "RiotAccountQuickswap", "profile_count": profiles.len(),
-            "profiles": profiles.iter().map(|profile| &profile.profile_name).collect::<Vec<_>>(),
-        }),
-    )?;
-    zip.start_file(PROFILE_DATA, options)?;
-    zip.write_all(&store.encode_profiles()?)?;
-    let mut total = 0;
-    let mut archived = HashSet::new();
-    for profile in profiles {
-        let name = &profile.directory_name;
-        let directory = store.profile_directory(name)?;
-        if directory.exists() {
-            append_path(
-                &mut zip,
-                &directory,
-                &format!("profiles/{name}"),
-                &mut total,
-            )?;
-        }
-        if let Some(path) = store.local_background(&profile.custom_background_image)?
-            && path.is_file()
-        {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .ok_or_else(|| invalid("Invalid background name."))?;
-            if archived.insert(name.to_ascii_lowercase()) {
-                append_path(&mut zip, &path, &format!("backgrounds/{name}"), &mut total)?;
+    let mut zip_temp = tempfile::NamedTempFile::new_in(parent)?;
+    {
+        let mut zip = ZipWriter::new(zip_temp.as_file_mut());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        zip.start_file(MANIFEST, options)?;
+        serde_json::to_writer(
+            &mut zip,
+            &json!({
+                "app": "RiotAccountQuickswap", "profile_count": profiles.len(),
+                "profiles": profiles.iter().map(|profile| &profile.profile_name).collect::<Vec<_>>(),
+            }),
+        )?;
+        zip.start_file(PROFILE_DATA, options)?;
+        zip.write_all(&store.encode_profiles()?)?;
+        let mut total = 0;
+        let mut archived = HashSet::new();
+        for profile in profiles {
+            let name = &profile.directory_name;
+            let directory = store.profile_directory(name)?;
+            if directory.exists() {
+                append_path(
+                    &mut zip,
+                    &directory,
+                    &format!("profiles/{name}"),
+                    &mut total,
+                    0,
+                )?;
+            }
+            if let Some(path) = store.local_background(&profile.custom_background_image)?
+                && path.is_file()
+            {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or_else(|| invalid("Invalid background name."))?;
+                if archived.insert(name.to_ascii_lowercase()) {
+                    append_path(
+                        &mut zip,
+                        &path,
+                        &format!("backgrounds/{name}"),
+                        &mut total,
+                        0,
+                    )?;
+                }
             }
         }
+        zip.finish()?;
     }
-    let raw = Zeroizing::new(zip.finish()?.into_inner());
-    if raw.len() as u64 > MAX_ARCHIVE - 97 {
+    if zip_temp.as_file().metadata()?.len() > MAX_ARCHIVE - 97 {
         return Err(invalid("The backup is too large."));
     }
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
-    seal(&raw, password, &mut output)?;
+    seal_file(zip_temp.path(), password, &mut output)?;
     output.as_file().sync_all()?;
     output.persist(target).map_err(|error| error.error)?;
     Ok(profiles.len())
 }
 
 fn append_path(
-    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    zip: &mut ZipWriter<impl Write + Seek>,
     path: &Path,
     name: &str,
     total: &mut u64,
+    depth: usize,
 ) -> io::Result<()> {
+    if depth > 32 {
+        return Err(invalid("The backup is nested too deeply."));
+    }
     reject_reparse_point(path)?;
     let metadata = fs::metadata(path)?;
     if metadata.is_dir() {
@@ -200,7 +271,13 @@ fn append_path(
             let leaf = leaf
                 .to_str()
                 .ok_or_else(|| invalid("A profile contains a non-Unicode filename."))?;
-            append_path(zip, &child.path(), &format!("{name}/{leaf}"), total)?;
+            append_path(
+                zip,
+                &child.path(),
+                &format!("{name}/{leaf}"),
+                total,
+                depth + 1,
+            )?;
         }
         return Ok(());
     }
@@ -252,6 +329,9 @@ pub fn import(store: &mut Store, source: &Path, password: &str) -> io::Result<us
         return Err(invalid("The backup belongs to a different application."));
     }
     let candidate = Store::open(staging.path().to_owned())?;
+    if candidate.quarantined_data_file() {
+        return Err(invalid("The backup profile list is damaged."));
+    }
     store.activate_backup(&candidate)
 }
 
@@ -360,6 +440,35 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(background)?, b"sample image");
         assert_eq!(restored_profile("Preset").custom_background_image, preset);
+        Ok(())
+    }
+
+    #[test]
+    fn streaming_seal_roundtrips_at_block_boundaries() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        // 15/16/17 cover pad-tail, full-pad-block and two-block tails; 65536/65537
+        // cover an exact read-chunk boundary and a one-byte spill into the next read.
+        for len in [15usize, 16, 17, 65536, 65537] {
+            let plain: Vec<u8> = (0..len)
+                .map(|index| u8::try_from(index % 251).expect("modulo fits u8"))
+                .collect();
+            let source = temp.path().join(format!("plain-{len}"));
+            fs::write(&source, &plain)?;
+            let mut sealed = Vec::new();
+            seal_file(&source, "test backup passphrase", &mut sealed)?;
+            assert_eq!(
+                unseal(&sealed, "test backup passphrase")?.as_slice(),
+                plain.as_slice(),
+                "len {len}"
+            );
+        }
+        let mut sealed = Vec::new();
+        seal_file(
+            &temp.path().join("plain-16"),
+            "test backup passphrase",
+            &mut sealed,
+        )?;
+        assert!(unseal(&sealed, "wrong backup passphrase").is_err());
         Ok(())
     }
 

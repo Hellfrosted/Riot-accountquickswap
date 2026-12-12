@@ -862,6 +862,7 @@ impl Desktop {
             && let Some(stats) = watch.latest()
             // Stats describe whoever is signed in; never stamp them onto the
             // watch-start profile when the account clearly changed underneath.
+            // Residual limit: a manual swap before League first opens under this watch is undetectable, profiles store no Riot identity to compare against.
             && !stats
                 .get("summoner_name")
                 .and_then(Value::as_str)

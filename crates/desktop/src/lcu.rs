@@ -179,6 +179,7 @@ fn run(
     let mut previous_pid = None;
     let mut tried_injection = false;
     let mut last_fetch = None;
+    let mut anchored: Option<String> = None;
     let mut was_in_game = false;
     loop {
         if stopped.load(Ordering::Relaxed) {
@@ -212,12 +213,24 @@ fn run(
                 && let Some(stats) = fetch(&client, &lock, stopped)
             {
                 last_fetch = Some(Instant::now());
-                if results.send(stats).is_err() {
+                published = true;
+                // Once a name is published, a later different name means the account
+                // changed underneath; stop publishing stats for the rest of this watch.
+                let mut send_stats = true;
+                if let Some(name) = stats.get("summoner_name").and_then(Value::as_str) {
+                    if anchored.is_none() {
+                        anchored = Some(name.to_owned());
+                    } else if anchored.as_deref() != Some(name) {
+                        send_stats = false;
+                    }
+                }
+                if send_stats && results.send(stats).is_err() {
                     break;
                 }
-                published = true;
-                waker();
-                if follower && !tried_injection && !stopped.load(Ordering::Relaxed) {
+                if send_stats {
+                    waker();
+                }
+                if send_stats && follower && !tried_injection && !stopped.load(Ordering::Relaxed) {
                     tried_injection = true;
                     if let Some(payload) = settings_payload(league) {
                         for (method, route, body) in [
@@ -376,12 +389,15 @@ pub fn update_available() -> io::Result<Option<String>> {
     let Some(version) = version else {
         return Ok(None);
     };
+    // Pad missing components with zeros and truncate extras past the first three.
     let tuple = |version: &str| -> Option<[u32; 3]> {
-        let values: Vec<_> = version
+        let mut values: Vec<u32> = version
             .split('.')
             .map(str::parse::<u32>)
             .collect::<Result<_, _>>()
             .ok()?;
+        values.truncate(3);
+        values.resize(3, 0);
         values.try_into().ok()
     };
     Ok((tuple(version) > tuple(env!("CARGO_PKG_VERSION"))).then(|| version.to_owned()))

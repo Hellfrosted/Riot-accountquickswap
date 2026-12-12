@@ -6,8 +6,8 @@ compiles the executable. `verify.ps1` runs the proof checker.
 
 ## Toolchain
 
-- Rust `1.100.0-x86_64-pc-windows-msvc` with `rustfmt` and `clippy`
-- Verus `0.2026.11.29.f823b28` and `vstd` `0.0.0-2026-11-29-0413`
+- Rust `1.100.1-x86_64-pc-windows-msvc` with `rustfmt` and `clippy`
+- Verus `0.2026.12.06.d8ac11a` and `vstd` `0.0.0-2026-12-06-0432`
 - PowerShell 7, Visual Studio C++ build tools, Windows SDK and Git LFS
 
 Use the native Cargo target and output directory, and pass `--locked` to build,
@@ -21,7 +21,7 @@ share a revision in the workspace manifest and desktop manifest.
 ```
 
 `verify.ps1` runs Verus with `--no-cheating`. It checks the Windows archive
-against SHA256 `40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4`
+against SHA256 `3cef84f9ea7873a2cd98182dc47ef19894dbf90a6beb0ea83d64f51da7550c1e`
 before extracting it in `target/verus/`. Pass `-VerusPath` to use a trusted local Verus
 installation whose reported version matches the pin.
 
@@ -54,11 +54,10 @@ manual test with Riot or League.
 ## Workspace
 
 - `crates/verified-core/` contains executable Verus policies and their contracts.
-- `crates/storage/` joins validated Windows paths and allocates profile directories.
 - `crates/processes/` enumerates Windows processes for shutdown checks and client discovery.
-- `crates/desktop/` contains the Rune UI and the Windows and Riot adapters.
+- `crates/desktop/` contains the Rune UI and the Windows and Riot adapters. Storage (validated Windows paths and profile-directory allocation) lives in `crates/desktop/src/storage.rs`.
 
 Rune's debug `--snap`, `--tree` and `--script` flags use isolated sample
-profiles. See [safe UI reproduction](../../README.md#safe-ui-reproduction) for
+profiles. See [preview mode](../../README.md#for-developers) for
 interactive preview. Use the release build for manual Windows window, tray and
 audio checks.

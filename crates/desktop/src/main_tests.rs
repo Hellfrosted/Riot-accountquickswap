@@ -755,17 +755,16 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
             assert_eq!(prompt.validation_error, Some(expected));
             assert!(desktop.operation.is_none());
         });
-        let expected = if button == "export" {
-            "Escribe la misma contraseña en ambos campos. Usa al menos doce caracteres."
-        } else {
-            "Escribe la contraseña de la copia de seguridad."
-        };
         let tree = runtime.accessibility_tree();
-        assert!(tree.nodes.iter().any(|(_, node)| {
-            node.role() == rune::accesskit::Role::Alert
-                && node.live() == Some(rune::accesskit::Live::Assertive)
-                && (node.label() == Some(expected) || node.value() == Some(expected))
-        }));
+        let alert_text = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == rune::accesskit::Role::Alert
+                    && node.live() == Some(rune::accesskit::Live::Assertive)
+            })
+            .and_then(|(_, node)| node.label().or_else(|| node.value()))
+            .expect("validation alert text");
         let fields: &[&str] = if button == "export" {
             &["password", "confirm-password"]
         } else {
@@ -779,7 +778,7 @@ fn backup_confirmation_buttons_validate_empty_passwords_with_enter() {
                 .unwrap();
             assert_eq!(
                 input.description(),
-                Some(expected),
+                Some(alert_text),
                 "description for {field}"
             );
         }

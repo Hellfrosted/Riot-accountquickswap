@@ -1,0 +1,20 @@
+name: check
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Install sccache
+        shell: pwsh
+        run: choco install sccache -y --no-progress
+      - name: Set up
+        shell: pwsh
+        run: ./scripts/setup.ps1 -NoHooks
+      - name: Check
+        shell: pwsh
+        run: ./scripts/check.ps1

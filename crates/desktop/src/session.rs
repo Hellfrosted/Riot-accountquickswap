@@ -8,7 +8,7 @@ use crate::{
     store::{Patchline, Profile, Store, invalid},
 };
 pub use riot_processes::{
-    authenticode_signer_contains, process_snapshot_matching, process_snapshot_with_paths_matching,
+    authenticode_signer_is, process_snapshot_matching, process_snapshot_with_paths_matching,
     terminate_pids, wait_processes_exited,
 };
 use riot_verified_core::lifecycle::{Stage, after_success, begin};
@@ -227,11 +227,11 @@ impl RiotClient {
 }
 
 /// World-writable install + JSON discovery in same ACL domain, so filename
-/// check is not authentication; refuse non-Riot-signed exe: any doubt refuses.
+/// check is not authentication; refuse exe not signed by Riot Games, Inc.: any doubt refuses.
 fn verify_riot_signature(executable: &Path) -> io::Result<()> {
-    if !authenticode_signer_contains(executable, "Riot Games") {
+    if !authenticode_signer_is(executable, "Riot Games, Inc.") {
         return Err(invalid(
-            "RiotClientServices.exe is not signed by Riot Games, so it was not started. \
+            "RiotClientServices.exe is not signed by Riot Games, Inc., so it was not started. \
              Reinstall the Riot Client or set its folder in Settings.",
         ));
     }

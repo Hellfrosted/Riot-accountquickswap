@@ -85,8 +85,10 @@ does not upload any data.
 ## For developers
 
 Windows x64. Install Git, [Git LFS](https://git-lfs.com/), PowerShell 7,
-[Rustup](https://rustup.rs/), and Visual Studio Build Tools with the
-**Desktop development with C++** workload. Then, from the repository root:
+[Rustup](https://rustup.rs/), sccache (required by `.cargo/config.toml` as
+the Cargo rustc wrapper and checked by `setup.ps1`), and Visual Studio
+Build Tools with the **Desktop development with C++** workload. Then, from
+the repository root:
 
 ```powershell
 ./scripts/setup.ps1

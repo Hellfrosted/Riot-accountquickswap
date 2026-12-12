@@ -7,12 +7,13 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
     Security::{
         Cryptography::{
-            CERT_ISSUER_SERIAL_NUMBER, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            CERT_ISSUER_SERIAL_NUMBER, CERT_NAME_ATTR_TYPE,
             CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED, CERT_QUERY_FORMAT_FLAG_BINARY,
             CERT_QUERY_OBJECT_FILE, CMSG_SIGNER_INFO, CMSG_SIGNER_INFO_PARAM, CertCloseStore,
             CertFindCertificateInStore, CertFreeCertificateContext, CertGetNameStringW,
@@ -151,6 +152,7 @@ fn terminate_pid(pid: u32) -> io::Result<()> {
 /// Already-exited PIDs count as gone; unopenable handles return false (polling fallback).
 #[must_use]
 pub fn wait_processes_exited(pids: &[u32], timeout: std::time::Duration) -> bool {
+    let deadline = Instant::now() + timeout;
     let mut handles: Vec<OwnedHandle> = Vec::new();
     for pid in pids {
         if *pid == 0 {
@@ -173,10 +175,12 @@ pub fn wait_processes_exited(pids: &[u32], timeout: std::time::Duration) -> bool
     if handles.is_empty() {
         return true;
     }
-    let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
     let mut all_exited = true;
     // WaitForMultipleObjects accepts at most 64 handles per call.
     for chunk in handles.chunks(64) {
+        // One deadline for all chunks; 0 remaining polls without blocking.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout_ms = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX);
         let raw: Vec<_> = chunk.iter().map(OwnedHandle::as_raw_handle).collect();
         let count = u32::try_from(raw.len()).unwrap_or(u32::MAX);
         // SAFETY: raw holds valid open handles for this call only.
@@ -189,11 +193,11 @@ pub fn wait_processes_exited(pids: &[u32], timeout: std::time::Duration) -> bool
     all_exited
 }
 
-/// True when `path` has a valid embedded signature with signer name containing `needle`.
+/// True when `path` has a valid embedded signature whose signer organization is `organization`.
 /// Revocation is checked; any failure is false: callers must refuse to run the file.
 #[must_use]
-pub fn authenticode_signer_contains(path: &Path, needle: &str) -> bool {
-    verify_trust(path) && signer_name_contains(path, needle)
+pub fn authenticode_signer_is(path: &Path, organization: &str) -> bool {
+    verify_trust(path) && signer_organization_is(path, organization)
 }
 
 // windows-sys constant differs; WinVerifyTrust reads the SDK literal.
@@ -249,7 +253,7 @@ fn verify_trust(path: &Path) -> bool {
     result == 0
 }
 
-fn signer_name_contains(path: &Path, needle: &str) -> bool {
+fn signer_organization_is(path: &Path, organization: &str) -> bool {
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
@@ -277,7 +281,7 @@ fn signer_name_contains(path: &Path, needle: &str) -> bool {
     if ok == 0 {
         return false;
     }
-    let result = signer_name_in(msg, store, needle);
+    let result = signer_organization_in(msg, store, organization);
     // SAFETY: handles came from CryptQueryObject above and are closed once.
     if !store.is_null() {
         unsafe { CertCloseStore(store, 0) };
@@ -288,7 +292,11 @@ fn signer_name_contains(path: &Path, needle: &str) -> bool {
     result
 }
 
-fn signer_name_in(msg: *mut std::ffi::c_void, store: HCERTSTORE, needle: &str) -> bool {
+fn signer_organization_in(
+    msg: *mut std::ffi::c_void,
+    store: HCERTSTORE,
+    organization: &str,
+) -> bool {
     const FIND_ISSUER_BY_SERIAL_NUMBER: u32 = 4;
     if msg.is_null() || store.is_null() {
         return false;
@@ -354,10 +362,10 @@ fn signer_name_in(msg: *mut std::ffi::c_void, store: HCERTSTORE, needle: &str) -
     if cert.is_null() {
         return false;
     }
-    let contains = cert_name_contains(cert, needle);
+    let is_organization = cert_organization_is(cert, organization);
     // SAFETY: cert came from CertFindCertificateInStore and is freed once.
     unsafe { CertFreeCertificateContext(cert) };
-    contains
+    is_organization
 }
 
 fn blob_bytes(blob: windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BLOB) -> Vec<u8> {
@@ -368,22 +376,16 @@ fn blob_bytes(blob: windows_sys::Win32::Security::Cryptography::CRYPT_INTEGER_BL
     unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec()
 }
 
-fn cert_name_contains(
+fn cert_organization_is(
     cert: *const windows_sys::Win32::Security::Cryptography::CERT_CONTEXT,
-    needle: &str,
+    organization: &str,
 ) -> bool {
+    // pvTypePara for CERT_NAME_ATTR_TYPE is the OID string; 2.5.4.10 is organizationName.
+    let oid = c"2.5.4.10".as_ptr().cast();
     // SAFETY: cert is a valid certificate context; sizing call passes a null
     // buffer and receives the required character count (including the null).
-    let needed = unsafe {
-        CertGetNameStringW(
-            cert,
-            CERT_NAME_SIMPLE_DISPLAY_TYPE,
-            0,
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            0,
-        )
-    };
+    let needed =
+        unsafe { CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, oid, std::ptr::null_mut(), 0) };
     if needed == 0 {
         return false;
     }
@@ -392,9 +394,9 @@ fn cert_name_contains(
     let written = unsafe {
         CertGetNameStringW(
             cert,
-            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            CERT_NAME_ATTR_TYPE,
             0,
-            std::ptr::null(),
+            oid,
             buffer.as_mut_ptr(),
             needed,
         )
@@ -404,7 +406,7 @@ fn cert_name_contains(
     }
     let chars = written as usize;
     let text = String::from_utf16_lossy(&buffer[..chars.saturating_sub(1).min(buffer.len())]);
-    text.contains(needle)
+    text.eq_ignore_ascii_case(organization)
 }
 
 fn collect_entries<T>(
@@ -458,7 +460,6 @@ fn collect_entries<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     #[ignore = "reads real signed binaries on this machine"]
@@ -466,11 +467,11 @@ mod tests {
         let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
         // System32 binaries are catalog-signed and report no embedded signature.
         let pwsh = PathBuf::from(&system_root).join(r"..\Program Files\PowerShell\7\pwsh.exe");
-        for (path, needle, expect) in [
-            (pwsh.as_path(), "Microsoft", true),
+        for (path, organization, expect) in [
+            (pwsh.as_path(), "Microsoft Corporation", true),
             (
                 Path::new(r"C:\Riot Games\Riot Client\RiotClientServices.exe"),
-                "Riot Games",
+                "Riot Games, Inc.",
                 true,
             ),
         ] {
@@ -480,16 +481,16 @@ mod tests {
             }
             let start = Instant::now();
             let trust = verify_trust(path);
-            let name = signer_name_contains(path, needle);
+            let is_organization = signer_organization_is(path, organization);
             eprintln!(
-                "{path:?} needle={needle:?} trust={trust} name={name} in {:?} (expect {expect})",
+                "{path:?} organization={organization:?} trust={trust} org={is_organization} in {:?} (expect {expect})",
                 start.elapsed()
             );
-            assert_eq!(trust && name, expect);
+            assert_eq!(trust && is_organization, expect);
         }
         let unsigned = std::env::current_exe().expect("test exe");
         let start = Instant::now();
-        let got = authenticode_signer_contains(&unsigned, "Microsoft");
+        let got = authenticode_signer_is(&unsigned, "Microsoft Corporation");
         eprintln!(
             "unsigned {unsigned:?} -> {got} in {:?} (expect false)",
             start.elapsed()

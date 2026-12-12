@@ -11,7 +11,8 @@ struct Fixture {
     client: RiotClient,
     next: Profile,
     saved_previous: PathBuf,
-    temp: TempDir,
+    // Never read: owns the tempdir so it outlives the fixture's paths.
+    _temp: TempDir,
 }
 
 impl Fixture {
@@ -64,7 +65,7 @@ impl Fixture {
             client,
             next,
             saved_previous,
-            temp,
+            _temp: temp,
         })
     }
 
@@ -94,84 +95,6 @@ fn native_snapshot_includes_our_process() -> io::Result<()> {
             *pid == std::process::id() && image.eq_ignore_ascii_case(&name)
         })
     );
-    Ok(())
-}
-
-#[test]
-#[ignore = "launches and stops a disposable Windows process to time switching"]
-fn benchmark_switch() -> io::Result<()> {
-    fn baseline_stop(image: &str) -> io::Result<()> {
-        let _ = system_command("taskkill.exe")
-            .args(["/F", "/T", "/IM", image])
-            .output()?;
-        let deadline = Instant::now() + Duration::from_secs(6);
-        let mut clear = false;
-        while Instant::now() < deadline {
-            let now_clear = !process_snapshot()?
-                .iter()
-                .any(|(running, _)| running.eq_ignore_ascii_case(image));
-            if clear && now_clear {
-                return Ok(());
-            }
-            clear = now_clear;
-            thread::sleep(Duration::from_millis(250));
-        }
-        Err(invalid("Baseline did not confirm shutdown."))
-    }
-    fn fixture_image() -> String {
-        format!("RS_perf_{}.exe", std::process::id())
-    }
-    for run in 0..20 {
-        for mode in [run % 2, 1 - run % 2] {
-            let mut fixture = Fixture::new()?;
-            fixture.client.stop = if mode == 0 {
-                || baseline_stop(&fixture_image())
-            } else {
-                || {
-                    confirm_shutdown(
-                        &[&fixture_image()],
-                        || {
-                            let image = fixture_image();
-                            process_snapshot_with_paths_matching(&[&image])
-                        },
-                        |_| true,
-                        kill_process_trees,
-                        |targets, timeout| {
-                            let pids: Vec<u32> = targets.iter().map(|(pid, _)| *pid).collect();
-                            wait_processes_exited(&pids, timeout)
-                        },
-                    )
-                }
-            };
-            let exe = fixture.temp.path().join(fixture_image());
-            fs::copy(system_command("ping.exe").get_program(), &exe)?;
-            let mut child = Command::new(&exe)
-                .args(["-t", "127.0.0.1"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()?;
-            thread::sleep(Duration::from_millis(100));
-            let start = Instant::now();
-            let result = fixture.switch(Some("Previous"));
-            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let stopped = child.try_wait();
-            let _ = child.kill();
-            let _ = child.wait();
-            assert!(
-                stopped?.is_some(),
-                "fixture process should already be stopped"
-            );
-            let owner = result.unwrap_or_else(|error| panic!("run {run}, mode {mode}: {error}"));
-            assert_eq!(owner.as_deref(), Some("Next"));
-            assert_eq!(
-                fs::read(fixture.saved_previous.join(SESSION))?,
-                b"running session"
-            );
-            assert_eq!(fs::read(fixture.client.local.join(LIVE))?, b"next snapshot");
-            println!("switch,{run},{mode},{elapsed_ms:.3}");
-        }
-    }
     Ok(())
 }
 

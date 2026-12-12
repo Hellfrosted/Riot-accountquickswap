@@ -31,7 +31,6 @@ const PERSONAL_LEAGUE_FILES: [(&str, bool); 4] = [
     ("TFTTeamPlansPreferences.yaml", false),
 ];
 const SHARED_DIR: &str = "shared_game_settings";
-const LEGACY_SHARED_DIR: &str = "shared_game_settings";
 
 fn shared_dir(pbe: bool) -> String {
     format!("{SHARED_DIR}-{}", if pbe { "pbe" } else { "live" })
@@ -396,7 +395,7 @@ fn stage_scalar_files(source: &Path, destination: &Path) -> io::Result<Vec<FileC
 /// Patchline masters live side by side; the pre-split directory still counts
 /// when its metadata patchline matches (`verify_master` enforces that).
 fn verified_master(store: &Store, source: &Profile, pbe: bool) -> io::Result<Option<PathBuf>> {
-    for name in [shared_dir(pbe), LEGACY_SHARED_DIR.to_owned()] {
+    for name in [shared_dir(pbe), SHARED_DIR.to_owned()] {
         let dir = contained_path(store.root(), &name, false)?;
         if verify_master(&dir, source, pbe)? {
             return Ok(Some(dir));

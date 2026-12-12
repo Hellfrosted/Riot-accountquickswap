@@ -10,13 +10,9 @@ use std::{
     fmt::Write as _,
     io,
     net::{Ipv4Addr, TcpListener},
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, RwLock, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
@@ -35,6 +31,7 @@ const ORIGIN: &str = "https://clientconfig.rpg.riotgames.com";
 const DEFAULT_UPSTREAM: &str = "br.chat.si.riotgames.com";
 const DEFAULT_PORT: u16 = 5223;
 const DEADLINE: Duration = Duration::from_secs(15);
+const AUTHORIZED_WINDOW: Duration = Duration::from_secs(3600);
 const MAX_CONFIG: usize = 4 * 1024 * 1024;
 const MAX_XML: usize = 2 * 1024 * 1024;
 
@@ -61,7 +58,7 @@ impl Proxy {
         }
 
         let worker_token = token.clone();
-        let authorized = Arc::new(AtomicBool::new(false));
+        let authorized = Arc::new(Mutex::new(None));
         let (stop, stopped) = oneshot::channel();
         let (ready, result) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -179,7 +176,7 @@ async fn serve(
     connector: tokio_native_tls::TlsConnector,
     http: Client,
     token: String,
-    authorized: Arc<AtomicBool>,
+    authorized: Arc<Mutex<Option<Instant>>>,
     mut stopped: oneshot::Receiver<()>,
 ) {
     let Ok(port) = chat.local_addr().map(|address| address.port()) else {
@@ -210,8 +207,9 @@ async fn serve(
             }
             connection = chat.accept() => {
                 let Ok((stream, _)) = connection else { continue };
-                // Chat relay opens only after a token-authorized config fetch.
-                if !authorized.load(Ordering::Relaxed) {
+                // Chat relay opens only within AUTHORIZED_WINDOW of a successful authorized fetch.
+                let authorized_at = authorized.lock().ok().and_then(|guard| *guard);
+                if authorized_at.is_none_or(|at| at.elapsed() >= AUTHORIZED_WINDOW) {
                     continue;
                 }
                 let Ok(slot) = chat_slots.clone().try_acquire_owned() else { continue };
@@ -251,7 +249,7 @@ async fn config_request(
     upstream: Upstream,
     port: u16,
     token: &str,
-    authorized: &AtomicBool,
+    authorized: &Mutex<Option<Instant>>,
 ) -> io::Result<()> {
     let request_bytes = read_request_head(stream).await?;
     let mut headers = [httparse::EMPTY_HEADER; 64];
@@ -267,7 +265,6 @@ async fn config_request(
         return respond(stream, 404, b"Not found").await;
     };
     let path = &path[prefix.len() - 1..];
-    authorized.store(true, Ordering::Relaxed);
     let url = Url::parse(&format!("{ORIGIN}{path}")).map_err(io::Error::other)?;
     if url.host_str() != Some("clientconfig.rpg.riotgames.com") || url.scheme() != "https" {
         return respond(stream, 400, b"Bad request").await;
@@ -293,7 +290,12 @@ async fn config_request(
         body.extend_from_slice(&chunk);
     }
     let body = if status.is_success() {
-        rewritten_config(&body, &upstream, port)?
+        let rewritten = rewritten_config(&body, &upstream, port)?;
+        // Authorize chat only after a successful rewrite; non-2xx passthrough must not open the relay.
+        if let Ok(mut authorized_at) = authorized.lock() {
+            *authorized_at = Some(Instant::now());
+        }
+        rewritten
     } else {
         body
     };
@@ -337,7 +339,7 @@ fn rewritten_config(body: &[u8], upstream: &Upstream, port: u16) -> io::Result<V
         .map_err(|_| invalid("Could not update the chat address."))? = (host.into(), upstream_port);
     config.insert("chat.host".into(), json!(CHAT_HOST));
     config.insert("chat.port".into(), json!(port));
-    // Client must accept the local cert; exposure is bounded by the token gate in serve().
+    // Client must accept the local cert; exposure is bounded by the token gate and AUTHORIZED_WINDOW in serve().
     config.insert("chat.allow_bad_cert.enabled".into(), json!(true));
     config.insert("chat.use_tls.enabled".into(), json!(true));
     if let Some(affinities) = config
@@ -423,5 +425,104 @@ async fn filter(
         output.flush().await?;
         event_bytes.clear();
         wire.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upstream() -> Upstream {
+        Arc::new(RwLock::new((DEFAULT_UPSTREAM.into(), DEFAULT_PORT)))
+    }
+
+    #[test]
+    fn rewritten_config_valid_host_and_affinities() {
+        let upstream = upstream();
+        let body = br#"{"chat.host":"br.chat.si.riotgames.com","chat.port":5223,"chat.affinities":{"a":"br.chat.si.riotgames.com","b":"na.chat.si.riotgames.com"}}"#;
+        let out = rewritten_config(body, &upstream, 12345).expect("valid config");
+        let value: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(value["chat.host"], json!("127.0.0.1"));
+        assert_eq!(value["chat.allow_bad_cert.enabled"], json!(true));
+        let affinities = value["chat.affinities"].as_object().unwrap();
+        assert!(!affinities.is_empty());
+        assert!(affinities.values().all(|v| v == &json!("127.0.0.1")));
+        assert_eq!(
+            *upstream.read().unwrap(),
+            ("br.chat.si.riotgames.com".to_string(), 5223)
+        );
+    }
+
+    #[test]
+    fn rewritten_config_evil_host_suffix_is_rejected() {
+        let upstream = upstream();
+        let body = br#"{"chat.host":"chat.riotgames.com.evil.com"}"#;
+        assert!(rewritten_config(body, &upstream, 12345).is_err());
+    }
+
+    #[test]
+    fn rewritten_config_affinities_only_evil_host_is_rejected() {
+        let upstream = upstream();
+        let body = br#"{"chat.affinities":{"a":"chat.riotgames.com.evil.com"}}"#;
+        assert!(rewritten_config(body, &upstream, 12345).is_err());
+    }
+
+    #[test]
+    fn rewritten_config_without_chat_keys_is_unchanged() {
+        let upstream = upstream();
+        let body = br#"{"foo":1}"#;
+        let out = rewritten_config(body, &upstream, 12345).unwrap();
+        assert_eq!(out, body);
+    }
+
+    #[test]
+    fn rewritten_config_zero_port_defaults_to_5223() {
+        let upstream = upstream();
+        let body = br#"{"chat.host":"br.chat.si.riotgames.com","chat.port":0}"#;
+        rewritten_config(body, &upstream, 12345).unwrap();
+        assert_eq!(upstream.read().unwrap().1, 5223);
+    }
+
+    async fn run_filter(input: &str) -> String {
+        let (mut input_writer, input_reader) = tokio::io::duplex(8192);
+        let (mut output_reader, output_writer) = tokio::io::duplex(8192);
+        let task = tokio::spawn(async move { filter(input_reader, output_writer).await });
+        input_writer.write_all(input.as_bytes()).await.unwrap();
+        input_writer.shutdown().await.unwrap();
+        drop(input_writer);
+        let mut out = Vec::new();
+        output_reader.read_to_end(&mut out).await.unwrap();
+        task.await.unwrap().unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[tokio::test]
+    async fn filter_replaces_presence_with_unavailable_and_passes_siblings() {
+        let out =
+            run_filter("<presence><show>away</show></presence><message>hello</message>").await;
+        assert!(out.contains("<presence"), "{out}");
+        assert!(out.contains("unavailable"), "{out}");
+        assert!(out.contains("hello"), "{out}");
+        assert!(!out.contains("away"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn filter_replaces_empty_presence() {
+        let out = run_filter("<presence/><message>hi</message>").await;
+        assert!(out.contains("<presence"), "{out}");
+        assert!(out.contains("unavailable"), "{out}");
+        assert!(out.contains("hi"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn filter_suppresses_nested_presence_until_its_end() {
+        let out =
+            run_filter("<message><presence><show>away</show></presence>world</message>").await;
+        assert!(out.contains("<message>"), "{out}");
+        assert!(out.contains("unavailable"), "{out}");
+        assert!(out.contains("world"), "{out}");
+        assert!(out.contains("</message>"), "{out}");
+        assert!(!out.contains("away"), "{out}");
+        assert!(!out.contains("<show>"), "{out}");
     }
 }

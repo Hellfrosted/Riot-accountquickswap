@@ -313,6 +313,7 @@ pub struct Store {
     _lock: Vec<File>,
     _session_lock: Vec<File>,
     load_warnings: Vec<String>,
+    data_file_quarantined: bool,
 }
 
 /// Folder for new installs. Existing installs keep their previous folder (see
@@ -328,6 +329,20 @@ pub fn env_value(new: &str, legacy: &str) -> Option<std::ffi::OsString> {
 
 pub fn env_enabled(new: &str, legacy: &str) -> bool {
     env_value(new, legacy).is_some_and(|value| value == "1")
+}
+
+/// First candidate holding real data wins over a merely existing (possibly
+/// just-created, empty) folder, so a stray new-name folder created beside a
+/// legacy install can never shadow the legacy data on the next launch.
+pub fn preferred_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|path| {
+            path.join("data").join("profiles_data.json").is_file()
+                || path.join("data").join("configs.json").is_file()
+        })
+        .cloned()
+        .or_else(|| candidates.iter().find(|path| path.exists()).cloned())
 }
 
 impl Store {
@@ -351,8 +366,8 @@ impl Store {
             candidates.push(PathBuf::from(value).join(DATA_FOLDER));
             candidates.push(PathBuf::from(value).join(LEGACY_DATA_FOLDER));
         }
-        if let Some(existing) = candidates.iter().find(|path| path.exists()) {
-            return Ok(existing.clone());
+        if let Some(existing) = preferred_existing(&candidates) {
+            return Ok(existing);
         }
         candidates
             .into_iter()
@@ -362,6 +377,10 @@ impl Store {
 
     pub fn load_warnings(&self) -> &[String] {
         &self.load_warnings
+    }
+
+    pub const fn quarantined_data_file(&self) -> bool {
+        self.data_file_quarantined
     }
 
     pub fn open(root: PathBuf) -> io::Result<Self> {
@@ -397,8 +416,15 @@ impl Store {
         let profiles_root = contained_path(&root, "profiles", false)?;
         let config_file = contained_path(&data, "configs.json", false)?;
         let profiles_file = contained_path(&data, "profiles_data.json", false)?;
-        let config: AppConfig = read_json(&config_file)?.unwrap_or_default();
-        let database = read_json(&profiles_file)?.unwrap_or_default();
+        let mut load_warnings = Vec::new();
+        let mut data_file_quarantined = false;
+        let config: AppConfig =
+            read_json_or_quarantine(&config_file, &mut load_warnings, &mut data_file_quarantined)?;
+        let database: Profiles = read_json_or_quarantine(
+            &profiles_file,
+            &mut load_warnings,
+            &mut data_file_quarantined,
+        )?;
         let mut store = Self {
             root,
             profiles_root,
@@ -408,8 +434,10 @@ impl Store {
             database,
             _lock: lock,
             _session_lock: session_lock,
-            load_warnings: Vec::new(),
+            load_warnings,
+            data_file_quarantined: false,
         };
+        store.data_file_quarantined = data_file_quarantined;
         store.quarantine_invalid_profiles();
         Ok(store)
     }
@@ -611,14 +639,37 @@ impl Store {
             }
             return Err(error);
         }
+        let mut deletion_failures = 0usize;
+        let mut first_deletion_error: Option<String> = None;
         for path in old_directories {
-            let _ = fs::remove_dir_all(path);
+            if let Err(error) = fs::remove_dir_all(path)
+                && error.kind() != ErrorKind::NotFound
+            {
+                deletion_failures += 1;
+                if first_deletion_error.is_none() {
+                    first_deletion_error = Some(error.to_string());
+                }
+            }
         }
         for path in old_backgrounds {
-            let _ = fs::remove_file(path);
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != ErrorKind::NotFound
+            {
+                deletion_failures += 1;
+                if first_deletion_error.is_none() {
+                    first_deletion_error = Some(error.to_string());
+                }
+            }
         }
         if !old_sources.is_empty() {
             self.restore_source_settings(old_sources)?;
+        }
+        if deletion_failures > 0 {
+            return Err(io::Error::other(format!(
+                "Backup restored, but {deletion_failures} old session folder(s)/background(s) \
+                 could not be deleted. {}",
+                first_deletion_error.as_deref().unwrap_or_default()
+            )));
         }
         Ok(self.profiles().len())
     }
@@ -838,9 +889,16 @@ fn acquire_session_locks() -> io::Result<Vec<File>> {
     let Some(local) = env::var_os("LOCALAPPDATA") else {
         return Err(invalid("LOCALAPPDATA is unavailable"));
     };
+    let new_dir = PathBuf::from(&local).join(DATA_FOLDER);
     let legacy_dir = PathBuf::from(&local).join(LEGACY_DATA_FOLDER);
     let legacy_present = legacy_dir.exists();
-    let mut locks = vec![session_lock_in(&PathBuf::from(&local).join(DATA_FOLDER))?];
+    let mut locks = Vec::new();
+    // Never create the new-name folder beside a legacy install: `default_root`
+    // would pick the empty folder next launch and the legacy profiles would
+    // look gone. Fresh installs (no legacy folder) still create it.
+    if new_dir.exists() || !legacy_present {
+        locks.push(session_lock_in(&new_dir)?);
+    }
     if legacy_present {
         locks.push(session_lock_in(&legacy_dir)?);
     }
@@ -927,6 +985,65 @@ pub fn read_bounded(source: impl io::Read, max: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     source.take(max + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Parse error / oversize (`InvalidData`) quarantines the file instead of
+/// bricking the store; the caller substitutes the default and the set-aside
+/// copy stays on disk. Other errors propagate, and if the rename itself
+/// fails the original error is propagated.
+fn read_json_or_quarantine<T: DeserializeOwned + Default>(
+    path: &Path,
+    load_warnings: &mut Vec<String>,
+    data_file_quarantined: &mut bool,
+) -> io::Result<T> {
+    match read_json(path) {
+        Ok(value) => Ok(value.unwrap_or_default()),
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            let Ok(aside) = quarantine_corrupt_file(path) else {
+                return Err(error);
+            };
+            *data_file_quarantined = true;
+            let aside_name = aside
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("quarantined file");
+            load_warnings.push(format!(
+                "Could not read {}: {error} The file was set aside as {aside_name} \
+                 and defaults were loaded instead.",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("data file")
+            ));
+            Ok(T::default())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn quarantine_corrupt_file(path: &Path) -> io::Result<PathBuf> {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| invalid("missing data file name"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("missing data file parent"))?;
+    let mut index = 0u32;
+    loop {
+        let name = if index == 0 {
+            format!("{file_name}.corrupt")
+        } else {
+            format!("{file_name}.corrupt-{index}")
+        };
+        let candidate = parent.join(name);
+        if !candidate.exists() {
+            fs::rename(path, &candidate)?;
+            return Ok(candidate);
+        }
+        index = index
+            .checked_add(1)
+            .ok_or_else(|| invalid("too many quarantined data files"))?;
+    }
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {

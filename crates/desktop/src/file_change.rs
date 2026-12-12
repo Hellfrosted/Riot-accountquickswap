@@ -127,7 +127,10 @@ pub fn recover_orphans(parent: &Path) -> usize {
         else {
             continue; // Pre-marker orphan: destination unknown, leave it alone.
         };
-        let destination = parent.join(name.trim());
+        let Some(file_name) = Path::new(name.trim()).file_name() else {
+            continue; // Marker names no file: leave staging alone.
+        };
+        let destination = parent.join(file_name);
         let previous = staging.join("previous");
         if !destination.exists() && previous.exists() {
             let _ = fs::rename(&previous, &destination);
@@ -245,6 +248,23 @@ mod tests {
         drop(change);
         assert_eq!(recover_orphans(root.path()), 1);
         assert_eq!(fs::read(destination)?, b"original");
+        Ok(())
+    }
+
+    #[test]
+    fn orphan_recovery_ignores_marker_path_traversal() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let parent = root.path().join("nested").join("parent");
+        fs::create_dir_all(&parent)?;
+        let staging = parent.join(format!("{STAGING_PREFIX}test"));
+        fs::create_dir(&staging)?;
+        fs::write(staging.join(DEST_MARKER), r"..\..\outside.txt")?;
+        fs::write(staging.join("previous"), b"original")?;
+        let escaped = root.path().join("outside.txt");
+        assert!(!escaped.exists());
+        assert_eq!(recover_orphans(&parent), 1);
+        assert_eq!(fs::read(parent.join("outside.txt"))?, b"original");
+        assert!(!escaped.exists());
         Ok(())
     }
 }
